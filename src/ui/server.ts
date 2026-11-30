@@ -8,7 +8,7 @@ import { askInThread, deleteThread, getThread, listThreads } from "../commands/a
 import { logFile, withLinks } from "../commands/source-links.js";
 import { homeData } from "../commands/home.js";
 import { adoptRepo } from "../repo/adopt.js";
-import { addItem, editItem, setPlanStatus, getPlan, planBranches, planFileOn, setPlanFile, setStatus, writePlanFile } from "../plan/plan.js";
+import { getPlan, planBranches, planFileOn, setPlanFile } from "../plan/plan.js";
 import { currentBranch } from "../handoff/handoff.js";
 import { scanRunning, startAutoScan } from "../commands/auto.js";
 import { getDial, recordFeedback, setDial } from "../store/dial.js";
@@ -171,19 +171,8 @@ const routes: Record<string, Handler> = {
     const repo = q.get("repo"); if (!repo) throw new Error("Pick a repo to see its plan.");
     return planView(db, repo, q.get("branch"));
   },
-  "POST /api/plan": async (db, _q, b) => {
-    const repo = String(b.repo ?? ""); if (!repo) throw new Error("Pick a repo first.");
-    const branch = String(b.branch ?? "") || (await planView(db, repo, null)).branch;
-    if (b.action === "add") await addItem(db, repo, branch, b.kind === "goal" ? "goal" : "open", String(b.text ?? ""), { person: true });
-    else if (b.action === "status") await setPlanStatus(db, repo, branch, String(b.text ?? ""), true);
-    else if (b.action === "edit") await editItem(db, String(b.id), String(b.text ?? ""));
-    else if (b.action === "close") await setStatus(db, String(b.id), "closed", "person");
-    else if (b.action === "reopen") await setStatus(db, String(b.id), "active", "person");
-    else if (b.action === "remove") await setStatus(db, String(b.id), "removed", "person");
-    else throw new Error("Unknown action.");
-    await writePlanFile(db, repo); await syncCursor(db);
-    return planView(db, repo, branch);
-  },
+  // The plan is kept by agents (plan_note) and muninn's rewrite; the engineer reads it here but doesn't edit it.
+  "POST /api/plan": async () => { throw new Error("Agents keep this plan. To change it, tell an agent."); },
   "POST /api/plan-file": async (db, _q, b) => {
     const repo = String(b.repo ?? ""); if (!repo) throw new Error("Pick a repo first.");
     await setPlanFile(db, repo, !!b.on);

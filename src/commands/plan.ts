@@ -84,6 +84,6 @@ async function showPlan() {
   if (p.status) out.push(`${p.status.text} ${c.dim(`(${date(p.status.at)})`)}`);
   if (p.open.length) out.push("", c.bold(`Next · ${p.open.length}`), ...p.open.slice(0, 6).map((o, i) => `  ${i + 1}  ${o.text}`));
   if (p.decisions.length) out.push("", c.bold("Decided"), ...p.decisions.slice(0, 3).map((d) => `  ${c.dim(date(d.created_at))}  ${d.text}`));
-  out.push("", c.dim("Agents get this when a session starts on this branch."), next("muninn ui", "to edit it"));
+  out.push("", c.dim("Agents get this when a session starts on this branch."), c.dim("To change it, tell an agent."));
   console.log(out.join("\n"));
 }

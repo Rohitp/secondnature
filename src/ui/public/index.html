@@ -592,11 +592,9 @@ let open = null; // the id of the row opened for editing
 let folding = null; // { id, into, text, drafted }: a suggestion being added to the older lesson it repeats
 let openQuery = null; // the agent question opened in "What agents asked", to show what it got back
 let data = null;
-let planEdit = null; // the plan item being edited: an id, "goal", or "new"
 let planBranch = picked.get("branch") || null; // the branch whose plan is shown; null means the one checked out
-const movedBack = new Set(); // steps unticked in Done this visit, marked in Next so you can see where they went
 
-/* The running plan: built from your sessions' handoffs, and yours to edit. */
+/* The running plan: kept by agents through their plan notes. The engineer reads it here; to change it, they tell an agent. */
 /** What's done, newest first, grouped by day and narrowed by the filter, so a long history stays easy to scan. */
 /* Plan history: finished work grouped into outcomes, and decisions with their reasons. */
 const hist = { tab: "done", area: "All", q: "", routine: false, open: {}, limit: 8 };
@@ -622,22 +620,16 @@ function histItems() {
     decisions: h.decisions.filter((d) => (hist.area === "All" || d.area === hist.area) && (!words.length || has(d.what + " " + (d.why || "")))),
   };
 }
-/* A finished step. One that was in Next shows the same round tick, filled in: untick it to move it back to Next.
-   Steps a session ticked off are marked, since those are the ones most likely ticked too early. */
-const TICK = '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+/* A finished step, read-only. */
 function stepRow(s) {
-  if (!s.reopenable) return `<li class="hstep${s.routine ? " routine" : ""}"><span class="hdot" aria-hidden="true"></span><span>${esc(s.text)}</span></li>`;
-  const bySession = s.closedBy === "session";
-  return `<li class="hstep${s.routine ? " routine" : ""}${bySession ? " bysession" : ""}">
-    <button class="check" role="checkbox" aria-checked="true" data-plan-reopen="${esc(s.id)}" aria-label="Ticked off. Untick to move it back to Next: ${esc(s.text)}" title="Untick to move it back to Next">${TICK}</button>
-    <span><span>${esc(s.text)}</span><span class="hby">${bySession ? `Ticked off by a session · ${esc(shortDate(s.at))}. Not done? Untick it.` : `Ticked off by you · ${esc(shortDate(s.at))}`}</span></span></li>`;
+  return `<li class="hstep${s.routine ? " routine" : ""}"><span class="hdot" aria-hidden="true"></span><span>${esc(s.text)}</span></li>`;
 }
 function histList() {
   const { outcomes, decisions } = histItems();
   if (hist.tab === "decisions") {
     if (!decisions.length) return `<p class="note">No decisions match.</p>`;
     const areas = [...new Set(decisions.map((d) => d.area || "Other"))];
-    return areas.map((a) => `<div class="hday">${esc(a)}</div>${decisions.filter((d) => (d.area || "Other") === a).map((d) => `<div class="hdec"><div><div class="htitle">${esc(d.what)}</div>${d.why ? `<div class="why">Because ${esc(d.why)}</div>` : ""}${d.links?.replacedBy?.length ? `<div class="why">Replaced by: ${d.links.replacedBy.map(esc).join(" · ")}</div>` : ""}${d.links?.ledTo?.length ? `<div class="why">Led to: ${d.links.ledTo.map((o) => `${esc(o.title)} <button class="linkbtn" data-unlink="${esc(d.id)}|${esc(o.id)}" aria-label="Remove: this decision didn't lead to ${esc(o.title)}" title="Not related">×</button>`).join(" · ")}</div>` : ""}</div><span class="hdate">${esc(shortDate(d.at))}</span><button class="x" data-plan-remove="${esc(d.id)}" aria-label="Remove this decision" title="Remove">×</button></div>`).join("")}`).join("");
+    return areas.map((a) => `<div class="hday">${esc(a)}</div>${decisions.filter((d) => (d.area || "Other") === a).map((d) => `<div class="hdec"><div><div class="htitle">${esc(d.what)}</div>${d.why ? `<div class="why">Because ${esc(d.why)}</div>` : ""}${d.links?.replacedBy?.length ? `<div class="why">Replaced by: ${d.links.replacedBy.map(esc).join(" · ")}</div>` : ""}${d.links?.ledTo?.length ? `<div class="why">Led to: ${d.links.ledTo.map((o) => `${esc(o.title)} <button class="linkbtn" data-unlink="${esc(d.id)}|${esc(o.id)}" aria-label="Remove: this decision didn't lead to ${esc(o.title)}" title="Not related">×</button>`).join(" · ")}</div>` : ""}</div><span class="hdate">${esc(shortDate(d.at))}</span></div>`).join("")}`).join("");
   }
   if (!outcomes.length) return `<p class="note">${hist.q || hist.area !== "All" ? "Nothing done matches. Clear the search or pick All." : "Nothing done on this branch yet."}</p>`;
   const searching = !!hist.q;
@@ -683,9 +675,6 @@ function historyBlock() {
   </div>`;
 }
 const shortDate = (iso) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-function planEditor(kind, id, value, placeholder) {
-  return `<div class="row" style="gap:8px"><label class="vh" for="pe">${esc(placeholder)}</label><input id="pe" type="text" data-plan-input data-kind="${kind}" data-id="${esc(id || "")}" value="${esc(value)}" placeholder="${esc(placeholder)}" style="margin:0;flex:1"><button class="btn primary" data-plan-save>Save</button><button class="btn" data-plan-cancel>Cancel</button></div>`;
-}
 /* Lines in CLAUDE.md that may be out of date. Agents read the file every session, so a stale line costs each time. */
 const MEMORY_WHY = { missing_path: "Names something that isn't in the repo", missing_command: "Names a command that no longer exists", unused: "Never comes up" };
 function memorySection() {
@@ -862,10 +851,7 @@ function planSection() {
   if (!repo || !data.plan) return "";
   const p = data.plan.plan;
   const empty = !p.goal && !p.status && !p.open.length && !p.decisions.length && !p.done.length;
-  const openRow = (o) => planEdit === o.id ? `<li>${planEditor("open", o.id, o.text, "A next step or open question")}</li>` : `<li><div class="row${movedBack.has(o.id) ? " back" : ""}">
-      <button class="check" role="checkbox" aria-checked="false" aria-label="Mark done: ${esc(o.text)}" data-plan-close="${esc(o.id)}"></button>
-      <button class="main" data-plan-edit="${esc(o.id)}"><div class="title">${esc(o.text)}</div><div class="sub">${movedBack.has(o.id) ? "Moved back from Done just now" : o.by_person ? "added by you" : `from a session on ${shortDate(o.created_at)}`}</div></button>
-      <button class="x" data-plan-remove="${esc(o.id)}" aria-label="Remove" title="Remove">×</button></div></li>`;
+  const openRow = (o) => `<li><div class="row"><div class="main" style="cursor:default"><div class="title">${esc(o.text)}</div><div class="sub">${o.by_person ? "added by you" : `from a session on ${shortDate(o.created_at)}`}</div></div></div></li>`;
   const hasHist = !!(data.plan.history?.outcomes.length || data.plan.history?.ungrouped.length || data.plan.history?.decisions.length);
   const merged = data.plan.branches.find((b) => b.name === data.plan.branch)?.merged;
   // Runs on this branch: any of their sessions worked on it.
@@ -874,7 +860,8 @@ function planSection() {
   const ho = data.handoffs.find((h) => h.branch === data.plan.branch && h.repo_id === repo); const hp = ho ? handoffParts(ho.text) : null;
   const HO_LABEL = { Done: "What changed", Open: "Still open", Decided: "Decided", Next: "Next" };
   return `<header class="homehead"><div><h1>Plan for ${esc(data.plan.branch)}</h1>
-      <p class="lead">${merged ? "This branch is merged, so its work is finished. " : ""}${empty ? "Each branch is its own piece of work. secondnature builds its plan from the sessions on it, and you can write your own." : "Built from your sessions on this branch. Agents get it when a session starts here. You can edit any line."}</p></div>
+      <p class="lead">${merged ? "This branch is merged, so its work is finished. " : ""}${empty ? "Each branch is its own piece of work. secondnature builds its plan from the sessions on it." : "Built from your sessions on this branch. Agents get it when a session starts here."}</p>
+      <p class="sub">Agents keep this plan. To change it, tell an agent.</p></div>
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><label class="speak" for="planBranch">Branch <select id="planBranch" class="sel mono" style="min-height:44px">${data.plan.branches.map((b) => `<option value="${esc(b.name)}" ${b.name === data.plan.branch ? "selected" : ""}>${esc(b.name)}${b.name === data.plan.checkedOut ? " (checked out)" : b.merged ? " (merged)" : ""}</option>`).join("")}</select></label>
       <button class="btn2 big" data-pr-why aria-expanded="${prOpen}">Write the pull request’s “why”</button>
       <button class="btn2 big" data-ask-open>Ask about this branch</button></div></header>
@@ -883,15 +870,12 @@ function planSection() {
     <div class="homecol">
       <section class="card pad" aria-labelledby="goalh" style="gap:6px">
         <h3 class="label" id="goalh">Goal</h3>
-        ${planEdit === "goal" ? planEditor("goal", "", p.goal?.text ?? "", "What this branch is trying to do")
-          : `<button class="planline" data-plan-edit="goal"><span class="goaltext">${p.goal ? esc(p.goal.text) : '<span style="color:var(--link)">Add a goal</span>'}</span></button>`}
-        ${planEdit === "status" ? planEditor("status", "", p.status?.text ?? "", "Where things stand, in a few sentences")
-          : `<button class="planline" data-plan-edit="status"><span style="color:var(--body)">${p.status ? esc(p.status.text) : '<span style="color:var(--link)">Add where it stands</span>'}</span>${p.status ? `<span class="sub">${p.status.by_person ? "Written by you" : `Updated ${esc(shortDate(p.status.at))}`}</span>` : ""}</button>`}
+        <span class="goaltext">${p.goal ? esc(p.goal.text) : '<span class="sub">No goal yet</span>'}</span>
+        <span style="color:var(--body)">${p.status ? esc(p.status.text) : '<span class="sub">Not written yet</span>'}</span>${p.status ? `<span class="sub">${p.status.by_person ? "Written by you" : `Updated ${esc(shortDate(p.status.at))}`}</span>` : ""}
       </section>
       <section class="card" aria-labelledby="nexth">
-        <div class="cardhead"><h2 id="nexth">Next · ${p.open.length}</h2><span class="sub">Tick one off and agents stop being told it</span></div>
-        <ul class="group flat">${p.open.map(openRow).join("")}
-          ${planEdit === "new" ? `<li>${planEditor("open", "", "", "A next step or open question")}</li>` : `<li><button class="more" data-plan-new>+ Add a next step</button></li>`}</ul>
+        <div class="cardhead"><h2 id="nexth">Next · ${p.open.length}</h2><span class="sub">What agents are told to do next</span></div>
+        ${p.open.length ? `<ul class="group flat">${p.open.map(openRow).join("")}</ul>` : `<p style="padding:0 18px 14px">Nothing open.</p>`}
       </section>
       ${hasHist ? `<section class="card" aria-label="Done and decided"><div class="cardhead"><h2>Done and decided</h2><span class="sub">With what each decision led to</span></div>${historyBlock()}</section>` : `<section class="card pad"><h2>Done and decided</h2><p>Nothing finished on this branch yet. Done steps and the decisions that still hold show here.</p></section>`}
     </div>
@@ -940,7 +924,6 @@ function sessionTailBox(id) {
   return `<div class="sesstail"><span class="sub">${esc(TOOL_NAMES[t.tool] || t.tool)} · ${esc(shortDate(t.from))} ${esc(clock(t.from))} to ${esc(clock(t.to))} · stored redacted</span>
     ${t.exchanges.map((x) => `${x.you ? `<span><strong>You:</strong> ${esc(clip(x.you, 300))}</span>` : ""}${x.agent ? `<span><strong>Agent:</strong> ${esc(clip(x.agent, 300))}</span>` : ""}`).join("")}</div>`;
 }
-async function planDo(body) { const r = await api("/api/plan", { repo, branch: data.plan.branch, ...body }); data.plan = r; planEdit = null; draw(); }
 
 async function api(path, body) {
   const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "x-muninn-token": TOKEN, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -2117,15 +2100,6 @@ function drawSkeleton() {
     <div class="s12" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:16px">${card(4)}${card(3)}${card(5)}${card(3)}</div></div>${updatingPill()}`;
 }
 const updatingPill = () => (stale ? `<div class="updating" role="status"><span class="spin" aria-hidden="true"></span>Updating…</div>` : "");
-async function savePlanInput() {
-  const input = $("[data-plan-input]"); if (!input) return;
-  const text = input.value.trim();
-  if (!text) { planEdit = null; draw(); return; }
-  if (input.dataset.kind === "status") await planDo({ action: "status", text });
-  else if (input.dataset.id) await planDo({ action: "edit", id: input.dataset.id, text });
-  else await planDo({ action: "add", kind: input.dataset.kind, text });
-  toast("Saved to the plan.");
-}
 document.addEventListener("input", (e) => {
   if (e.target.id !== "histQ") return;
   hist.q = e.target.value; $("#histList").innerHTML = histList();
@@ -2142,9 +2116,6 @@ document.addEventListener("submit", async (e) => {
 document.addEventListener("keydown", (e) => {
   // ⌘K (Ctrl+K elsewhere): ask about your work, from Home's box or the Ask panel.
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); const box = $("#homeq"); if (box) box.focus(); else { setAskOpen(true); draw(); } return; }
-  if (!e.target.matches?.("[data-plan-input]")) return;
-  if (e.key === "Enter") { e.preventDefault(); savePlanInput().catch((err) => toast(err.message)); }
-  if (e.key === "Escape") { planEdit = null; draw(); }
 });
 
 document.addEventListener("click", async (e) => {
@@ -2202,23 +2173,6 @@ document.addEventListener("click", async (e) => {
     }
     if (el.dataset.query) { openQuery = openQuery === el.dataset.query ? null : el.dataset.query; draw(); return; }
     // The plan
-    if (el.dataset.planEdit) { planEdit = el.dataset.planEdit; draw(); $("#pe")?.focus(); return; }
-    if (el.dataset.planNew !== undefined) { planEdit = "new"; draw(); $("#pe")?.focus(); return; }
-    if (el.dataset.planCancel !== undefined) { planEdit = null; draw(); return; }
-    if (el.dataset.planSave !== undefined) { await savePlanInput(); return; }
-    if (el.dataset.planClose) {
-      const id = el.dataset.planClose; el.setAttribute("aria-checked", "true"); movedBack.delete(id);
-      await planDo({ action: "close", id });
-      toast("Marked done. It's under Done below.", { label: "Undo", run: async () => { await planDo({ action: "reopen", id }); toast("Back in Next."); } });
-      return;
-    }
-    if (el.dataset.planReopen) {
-      const id = el.dataset.planReopen; el.setAttribute("aria-checked", "false");
-      movedBack.add(id); await planDo({ action: "reopen", id });
-      toast("Moved back to Next. Agents are told it again.", { label: "Undo", run: async () => { movedBack.delete(id); await planDo({ action: "close", id }); toast("Back under Done."); } });
-      return;
-    }
-    if (el.dataset.planRemove) { await planDo({ action: "remove", id: el.dataset.planRemove }); toast("Removed from the plan."); return; }
     if (el.dataset.unlink) {
       const [decision, outcome] = el.dataset.unlink.split("|");
       await api("/api/link", { decision, outcome, action: "remove" });
@@ -2394,7 +2348,7 @@ document.addEventListener("change", (e) => {
   if (e.target.id === "histRoutine") { hist.routine = e.target.checked; $("#histList").innerHTML = histList(); return; }
   if (e.target.dataset.repoPick !== undefined) { repo = e.target.value; impactFor = null; impact = readImpact(repo); runPage = null; if (!repo && tab === "plan") tab = null; week = null; if (!asking) { askThread = []; askThreadId = null; } open = null; sel = null; planBranch = null; refresh(); }
   if (e.target.id === "writerPick") { api("/api/settings", { writer: e.target.value }).then(async () => { data.prefs = await api("/api/settings?" + q({ repo })); draw(); toast("Saved."); }); return; }
-  if (e.target.id === "planBranch") { planBranch = e.target.value; planEdit = null; Object.assign(hist, { area: "All", q: "", open: {}, limit: 8 }); refresh(); }
+  if (e.target.id === "planBranch") { planBranch = e.target.value; Object.assign(hist, { area: "All", q: "", open: {}, limit: 8 }); refresh(); }
 });
 refresh().catch((e) => { $("#main").innerHTML = `<p class="lead">${esc(e.message)}</p>`; });
 

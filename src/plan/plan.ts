@@ -94,7 +94,7 @@ export async function applyPending(db: Client, runner: Runner, limit = 6): Promi
 export function planText(plan: Plan, repoShort: string, branch: string, working: string[] = []): string | null {
   if (!plan.goal && !plan.status && !plan.open.length && !plan.decisions.length && !working.length) return null;
   const date = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-  const lines = [`The plan for branch ${branch} of ${repoShort}, kept by muninn from earlier sessions on this branch and edited by the engineer. Check it against the code:`];
+  const lines = [`The plan for branch ${branch} of ${repoShort}, kept by muninn from agents' notes on this branch. The engineer reads it but doesn't edit it, so to change it, call plan_note. Check it against the code:`];
   if (plan.goal) lines.push(`Goal: ${plan.goal.text}`);
   if (plan.status) lines.push(`Where it stands (${date(plan.status.at)}): ${plan.status.text}`);
   if (working.length) lines.push("Working now (other agents running in this repo; don't redo their work):", ...working.slice(0, 8));
@@ -111,7 +111,7 @@ export const DONE_SHOWN = { days: 7, max: 10 };
  * Working now section, as lines; left out of PLAN.md because it's out of date as soon as it's committed. */
 export function planMarkdown(plan: Plan, repoShort: string, branch = "", working: string[] | null = null, at = Date.now(), outcomes: DoneOutcome[] | null = null): string {
   const date = (iso: string) => iso.slice(0, 10);
-  const out = [`# Plan: ${repoShort}${branch ? `, branch ${branch}` : ""}`, "", "_Kept by muninn from the coding sessions on this branch, and edited by the engineer in muninn ui. To update it as you work, call plan_note when you start a step, finish one, make a decision or get stuck: muninn folds finished steps into the plan. Edits to this text itself are not kept._", ""];
+  const out = [`# Plan: ${repoShort}${branch ? `, branch ${branch}` : ""}`, "", "_Kept by muninn from the coding sessions on this branch. The engineer reads it in muninn ui but doesn't edit it there. To update it as you work, call plan_note when you start a step, finish one, make a decision or get stuck: muninn folds finished steps into the plan. Edits to this text itself are not kept._", ""];
   out.push("## Goal", "", plan.goal ? plan.goal.text : "_Not set yet._", "");
   out.push("## Where it stands", "", plan.status ? plan.status.text : "_Not written yet._", "");
   if (working) out.push("## Working now", "", ...(working.length ? working : ["_Nothing running in this repo right now._"]), "");
