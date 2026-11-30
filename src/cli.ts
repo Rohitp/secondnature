@@ -10,6 +10,8 @@ const USAGE = `muninn: lessons that carry across coding sessions
 
   muninn learn [--all-repos] [--verbose] [--review]
                                 Find lessons in your logs (--review: keep or skip them here)
+  muninn learn --merge-waiting [--all-repos] [--dry-run]
+                                Fold waiting suggestions that repeat or add to another lesson
   muninn review                 Review lessons that are waiting
   muninn add "text" [--always-on] [--trigger word] [--global]
   muninn list [--all] [--status proposed|live|fact|rejected|retired]
@@ -177,7 +179,8 @@ async function main() {
   switch (cmd) {
     case "learn": {
       const auto = args.includes("--auto");
-      const { learn } = await import("./commands/learn.js");
+      const { learn, mergeWaitingCommand } = await import("./commands/learn.js");
+      if (args.includes("--merge-waiting")) return mergeWaitingCommand({ allRepos: args.includes("--all-repos"), dryRun: args.includes("--dry-run") });
       if (!auto) return learn({ allRepos: args.includes("--all-repos"), verbose: args.includes("--verbose"), review: args.includes("--review") });
       const { takeLock, releaseLock, stamp, scanDue } = await import("./commands/auto.js");
       // --force is the page's "Check now": run even if a scan isn't due yet.

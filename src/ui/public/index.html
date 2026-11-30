@@ -1329,7 +1329,7 @@ const KIND_SHORT = {
   mistake_returned: "Mistake came back", stopped: "You stopped the agent", reread: "Read the same file again", refetch: "Fetched the same page again",
   one_by_one: "Done one at a time", heavy_context: "Context re-read every step", wait_loop: "Waited in a loop", big_session_ask: "Small job, big session", skimmed: "Skimmed a long output", big_output: "Very long output", big_file: "Read a very large file",
 };
-const kindOf = (l) => KIND_SHORT[l.signal] || (l.kind === "note" ? "Note" : "Lesson");
+const kindOf = (l) => (l.edit ? "Edit to a kept lesson" : KIND_SHORT[l.signal] || (l.kind === "note" ? "Note" : "Lesson"));
 /** Whose words a lesson is in: yours if you edited or stated it, else your Claude's. */
 const wordedBy = (l) => (l.edited_by_person ? "Edited by you" : l.signal === "stated" ? "Your words, as you said them" : /run|workflow|swarm/i.test(l.source || "") ? "Worded by your Claude from a run" : "Worded by your Claude from your sessions");
 /** Who said the evidence: you, or an agent. */
@@ -1640,7 +1640,7 @@ function lessonListRow(l, tabKey) {
   const meta = tabKey === "review" ? l.origin : `${whenText(l)}${last ? ` · last told ${ago(last)}` : ""}`;
   return `<li><button class="lrow" data-sel="${esc(l.id)}" aria-pressed="${sel === l.id}">
       <span class="chips"><span class="kindchip">${esc(kindOf(l))}</span>${l.role ? `<span class="rolechip2">${esc(l.role)}</span>` : ""}<span class="lmeta">${esc(meta)}</span></span>
-      <span class="ltext">${esc(clip(l.plain || l.text, 160))}</span>
+      <span class="ltext">${esc(clip(l.edit ? l.edit.after : l.plain || l.text, 160))}</span>
       ${st ? `<span class="status ${st.cls}">${esc(st.word)}</span>` : ""}</button></li>`;
 }
 /** Where an older lesson is told, in words: every repo, or one. */
@@ -1665,7 +1665,23 @@ function similarBox(l) {
       <div class="btns"><button class="btn primary" data-fold-save="${esc(l.id)}">Update that lesson</button><button class="btn" data-fold-cancel>Cancel</button></div>`}
     </div>`;
 }
+/** New wording suggested for a kept lesson, from later sessions: the lesson as it is, and as it would be. */
+function editPane(l) {
+  const ev = (l.edit.quotes || []).slice(-4);
+  return `<ul class="plainlist"><li data-id="${esc(l.id)}"><section class="card lpane" aria-label="Suggested edit">
+      <span class="sub">Edit to a lesson you kept · agents are told the old wording until you apply it</span>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <h3 class="label">Now</h3><p>${esc(l.edit.before)}</p>
+        <h3 class="label">After</h3><p class="ltitle">${esc(l.edit.after)}</p>
+        ${l.edit.why ? `<p><strong style="color:var(--ink)">Why:</strong> ${esc(l.edit.why)}</p>` : ""}
+      </div>
+      ${ev.length ? `<div style="display:flex;flex-direction:column;gap:8px"><h3 class="label">What it adds, from</h3>
+        ${ev.map((e) => `<div class="quote"><span class="qmeta"><span class="mono" style="font-size:12px">${esc(shortDate(e.ts))}</span><span>${esc(TOOL_NAMES[e.tool] || e.tool)}</span></span><span>${esc(clip(e.quote.replace(/^\$ /, ""), 400))}</span></div>`).join("")}</div>` : ""}
+      <div class="lactions"><button class="btnlink" data-edit-apply="${esc(l.edit.id)}" data-lesson="${esc(l.id)}">Apply edit</button><button class="btn2 big" data-edit-dismiss="${esc(l.edit.id)}" data-lesson="${esc(l.id)}">Keep the old wording</button></div>
+    </section></li></ul>`;
+}
 function lessonPane(l, tabKey) {
+  if (l.edit && tabKey === "review") return editPane(l);
   const kept = tabKey !== "review";
   const editing = open === l.id;
   const st = kept ? lessonStatus(l) : null;
@@ -2310,6 +2326,11 @@ document.addEventListener("click", async (e) => {
       if (!text) { toast("Write what that lesson should say."); return; }
       el.disabled = true; await api("/api/decide", { id: folding.id, action: "fold", into: folding.into, text });
       folding = null; sel = null; toast("Updated the older lesson. Agents get the new wording from their next session."); await refresh(); return;
+    }
+    if (el.dataset.editApply || el.dataset.editDismiss) {
+      const apply = !!el.dataset.editApply; el.disabled = true;
+      await api("/api/decide", { id: el.dataset.lesson, action: apply ? "apply_edit" : "dismiss_edit", edit: el.dataset.editApply || el.dataset.editDismiss });
+      sel = null; toast(apply ? "Applied. Agents are told the new wording." : "Kept the old wording."); await refresh(); return;
     }
     if (el.dataset.dismiss) { el.disabled = true; await api("/api/decide", { id: el.dataset.dismiss, action: "reject" }); sel = null; toast("Not kept. secondnature won't suggest that again."); await refresh(); return; }
     if (el.dataset.toggle) {

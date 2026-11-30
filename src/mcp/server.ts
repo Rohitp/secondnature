@@ -109,7 +109,7 @@ export const TOOLS = [
   {
     name: "review_lesson",
     title: "Keep, dismiss or fold in a suggested lesson",
-    description: "Keep or dismiss a lesson waiting for the engineer's review, by the id list_lessons shows, or add it to the older lesson list_lessons says it is close to. Only when the engineer has said, in this chat, to do that to that specific lesson: never on your own judgement, and never for several lessons from one general instruction. Keeping makes agents be told it, with muninn's usual choice of when (every session, or on a keyword). add_to_older retires the suggestion and changes the older lesson, which keeps where it's told: if that lesson is told in every repo, the change reaches every repo, so say so and agree its new wording with the engineer first.",
+    description: "Keep or dismiss a lesson waiting for the engineer's review, or an edit to a kept lesson (keep applies the new wording), by the id list_lessons shows, or add it to the older lesson list_lessons says it is close to. Only when the engineer has said, in this chat, to do that to that specific lesson: never on your own judgement, and never for several lessons from one general instruction. Keeping makes agents be told it, with muninn's usual choice of when (every session, or on a keyword). add_to_older retires the suggestion and changes the older lesson, which keeps where it's told: if that lesson is told in every repo, the change reaches every repo, so say so and agree its new wording with the engineer first.",
     inputSchema: { type: "object", properties: {
       id: { type: "string", description: "The lesson's id or its first 8 characters, as list_lessons shows it." },
       action: { type: "string", enum: ["keep", "dismiss", "add_to_older"] },
@@ -259,7 +259,15 @@ export async function callTool(db: Client, name: string, a: Args, embed: () => P
   if (name === "review_lesson") {
     const said = String(a.engineer_said ?? "").trim();
     if (said.length < 2) throw new Error("Quote what the engineer said asking for this. muninn changes what agents are told only when they ask.");
-    const { getLesson, decide } = await import("../store/lessons.js");
+    const { getLesson, decide, getEdit, applyEdit, dismissEdit } = await import("../store/lessons.js");
+    // An edit waiting on a kept lesson: keep applies the new wording, dismiss keeps the old.
+    const edit = String(a.id ?? "").trim().length >= 6 ? await getEdit(db, String(a.id).trim()) : null;
+    if (edit && edit.status === "waiting") {
+      found.push({ kind: "lesson", id: edit.lesson_id });
+      if (a.action === "keep") { await applyEdit(db, edit.id); try { const { syncCursor } = await import("../deliver/cursor.js"); await syncCursor(db); } catch { /* rules files are a convenience */ } return `Applied. The kept lesson [${edit.lesson_id.slice(0, 8)}] now says: "${edit.text.slice(0, 300)}"`; }
+      if (a.action === "dismiss") { await dismissEdit(db, edit.id); return `Dismissed. The kept lesson [${edit.lesson_id.slice(0, 8)}] keeps its words.`; }
+      throw new Error("For an edit to a kept lesson, action is keep (apply it) or dismiss.");
+    }
     const l = await getLesson(db, String(a.id ?? "").trim());
     if (!l) throw new Error("No lesson with that id. list_lessons shows the ids.");
     found.push({ kind: "lesson", id: l.id });
@@ -360,7 +368,7 @@ export async function lessonsText(db: Client, repo: string | null, waitingOnly: 
   const where = repo ? "AND (l.repo_id=? OR l.scope='global')" : "";
   const rows = (await db.execute({ sql: `SELECT l.id,l.text,l.kind,l.status,l.always_on,l.role,l.why,l.scope,l.repo_id,(SELECT group_concat(pattern, ', ') FROM triggers t WHERE t.lesson_id=l.id) kw FROM lessons l WHERE l.off=0 AND l.status IN (${waitingOnly ? "'proposed'" : "'live','proposed'"}) ${where} ORDER BY l.status DESC, l.updated_at DESC LIMIT 60`, args: repo ? [repo] : [] })).rows;
   for (const r of rows) found.push({ kind: r.kind === "note" ? "note" : "lesson", id: String(r.id) });
-  if (!rows.length) return waitingOnly ? "No suggestions are waiting." : `No lessons${repo ? ` for ${short(repo)}` : ""} yet.`;
+  if (!rows.length && !(await (await import("../store/lessons.js")).waitingEdits(db, repo)).length) return waitingOnly ? "No suggestions are waiting." : `No lessons${repo ? ` for ${short(repo)}` : ""} yet.`;
   const verdict = new Map((await reportData(db, repo)).lessons.map((l) => [l.id, l.verdict]));
   for (const e of await roleEffects(db, repo)) verdict.set(e.id, e.summary);
   // A waiting suggestion close to an older lesson: name it, so the engineer can add one to the other instead of keeping both.
@@ -377,7 +385,11 @@ export async function lessonsText(db: Client, repo: string | null, waitingOnly: 
     return `- [${String(r.id).slice(0, 8)}] ${String(r.text).slice(0, 400)}\n  (${[when, r.role ? `for the ${r.role} only` : null, where].filter(Boolean).join(", ")})${r.why ? `\n  Why: ${r.why}` : ""}${verdict.get(String(r.id)) ? `\n  How it's doing: ${verdict.get(String(r.id))}` : ""}${close.get(String(r.id)) ? `\n  ${close.get(String(r.id))}` : ""}`;
   };
   const kept = rows.filter((r) => r.status === "live"), waiting = rows.filter((r) => r.status === "proposed");
-  return [kept.length ? `KEPT (${kept.length}):\n${kept.map(line).join("\n")}` : "", waiting.length ? `WAITING FOR REVIEW (${waiting.length}):\n${waiting.map(line).join("\n")}` : ""].filter(Boolean).join("\n\n");
+  // New wording suggested for kept lessons, from later sessions: reviewed by the edit's id.
+  const { waitingEdits } = await import("../store/lessons.js");
+  const edits = await waitingEdits(db, repo);
+  const editLine = (e: Awaited<ReturnType<typeof waitingEdits>>[number]) => `- [${e.id.slice(0, 8)}] edit to kept lesson [${e.lesson_id.slice(0, 8)}]\n  Now: ${e.before.slice(0, 400)}\n  After: ${e.text.slice(0, 400)}${e.why ? `\n  Why: ${e.why}` : ""}`;
+  return [kept.length ? `KEPT (${kept.length}):\n${kept.map(line).join("\n")}` : "", edits.length ? `EDITS TO KEPT LESSONS WAITING FOR REVIEW (${edits.length}):\n${edits.map(editLine).join("\n")}` : "", waiting.length ? `WAITING FOR REVIEW (${waiting.length}):\n${waiting.map(line).join("\n")}` : ""].filter(Boolean).join("\n\n");
 }
 
 type Msg = { jsonrpc: "2.0"; id?: number | string | null; method?: string; params?: any };

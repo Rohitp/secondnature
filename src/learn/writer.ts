@@ -6,14 +6,31 @@ import { z } from "zod";
 import { OWN_RUN_MARK } from "../logs/types.js";
 import type { Moment } from "./signals.js";
 
-/** Turns moments into lesson text. Returns null for a moment that is not worth a lesson. */
-export type Written = { text: string; scope: "repo" | "global"; kind?: "rule" | "note"; keywords?: string[]; why?: string } | null;
-export type Writer = { name: string; write: (moments: Moment[]) => Promise<Written[]> };
+/**
+ * Turns moments into lesson text. Returns null for a moment that is not worth a lesson.
+ * With the lessons nearest each moment, it also says whether the moment is a new lesson, adds a detail to one
+ * of them ("update", with that lesson's whole new wording in text), or is already said by one ("covered").
+ */
+export type Written = { text: string; scope: "repo" | "global"; kind?: "rule" | "note"; keywords?: string[]; why?: string; decision?: "new" | "update" | "covered"; target?: string } | null;
+/** An existing lesson shown to the writer next to a moment. */
+export type Near = { id: string; text: string; status: string; role?: string | null };
+export type Writer = { name: string; write: (moments: Moment[], near?: Near[][], opts?: { waiting?: boolean }) => Promise<Written[]> };
 
-const Out = z.array(z.object({ i: z.number().int(), lesson: z.string().max(1000).nullable(), scope: z.enum(["repo", "global"]).optional(), keywords: z.array(z.string().max(40)).max(5).optional(), why: z.string().max(400).nullable().optional() }));
+const Out = z.array(z.object({ i: z.number().int(), decision: z.enum(["new", "update", "covered", "noise"]).optional(), id: z.string().max(40).nullable().optional(), lesson: z.string().max(1000).nullable().optional(), scope: z.enum(["repo", "global"]).optional(), keywords: z.array(z.string().max(40)).max(5).optional(), why: z.string().max(400).nullable().optional() }));
 
-export function buildPrompt(moments: Moment[]): string {
-  const items = moments.map((m, i) => ({ i, kind: m.signal, seen: m.text, context: m.context, ...(m.role ? { role: m.role } : {}), sessions: m.sessions, days: m.days, quotes: m.quotes.map((q) => q.quote) }));
+const STATUS_WORD: Record<string, string> = { live: "kept", proposed: "waiting", fact: "fact", rejected: "turned down", retired: "turned down" };
+const shortId = (id: string) => id.slice(0, 8);
+
+const DECIDE = `Each item may have "near": up to 5 existing lessons most like it, each with an "id", its "text" and its "status" ("kept" by the engineer, "waiting" for review, a "fact", or "turned down"). Compare the item with them before writing anything, and return "decision":
+- "new": none of them makes this point. Write the lesson as described above.
+- "covered": one of them already makes this point, in substance, even in other words. Give its "id". No lesson text is needed.
+- "update": one of them is about the same thing, and this item adds a specific detail worth keeping (a command, a path, a case it missed, a reason). Give its "id", and in "lesson" write that lesson's whole new wording: its point kept as it is, with the new detail added, still short (one or two sentences; up to 6 for a fact). Don't change what it asks for, and don't widen it to cover more than both say.
+- "noise": not worth a lesson (the same as a null lesson).
+Prefer "covered" or "update" over "new" whenever a near lesson makes the same point. If the item says the same as a "turned down" one, return "covered" with its id: the engineer turned that down, so it must not come back. Lessons about different commands, files, tools or roles are different lessons, even when worded alike; a near lesson "for" one role only covers that role.`;
+
+export function buildPrompt(moments: Moment[], near?: Near[][], opts: { waiting?: boolean } = {}): string {
+  const items = moments.map((m, i) => ({ i, kind: m.signal, seen: m.text, context: m.context, ...(m.role ? { role: m.role } : {}), sessions: m.sessions, days: m.days, quotes: m.quotes.map((q) => q.quote),
+    ...(near?.[i]?.length ? { near: near[i]!.map((n) => ({ id: shortId(n.id), text: n.text, status: STATUS_WORD[n.status] ?? n.status, ...(n.role ? { for: n.role } : {}) })) } : {}) }));
   return `${OWN_RUN_MARK}
 You turn moments from a coding agent's session logs into short lessons for future agents working in the same repo.
 
@@ -55,16 +72,28 @@ Also say whether a lesson applies only to this repo ("repo") or to any repo, suc
 
 For every lesson, also return "why": one plain sentence saying what happened in the sessions that makes it worth keeping, from the evidence only (for example "A pull request merge failed, but the next command deleted the branch anyway, which closed the pull request"). Say what went wrong or what the engineer said, not what the lesson tells agents to do.
 
-Reply with only a JSON array of {"i": number, "lesson": string or null, "scope": "repo" or "global", "keywords": [strings], only for notes, "why": string}, one per item.
+${DECIDE}
+${opts.waiting ? `
+These items are suggestions already written and waiting for the engineer's review: "seen" is the suggestion's own wording. Decide only whether each is new, adds to a near lesson, or is covered by one. For "new", return its wording unchanged as "lesson".
+` : ""}
+Reply with only a JSON array of {"i": number, "decision": "new" | "update" | "covered" | "noise", "id": the near lesson's id for update or covered, "lesson": string or null, "scope": "repo" or "global", "keywords": [strings], only for notes, "why": string}, one per item.
 
 DATA:
 ${JSON.stringify(items, null, 1)}`;
 }
-export function parseReply(reply: string, n: number): Written[] {
+export function parseReply(reply: string, n: number, near?: Near[][]): Written[] {
   const start = reply.indexOf("["); const end = reply.lastIndexOf("]");
   if (start < 0 || end < 0) throw new Error("the lesson writer did not return JSON");
   const out: Written[] = new Array(n).fill(null);
-  for (const { i, lesson, scope, keywords, why } of Out.parse(JSON.parse(reply.slice(start, end + 1)))) if (i >= 0 && i < n && lesson) out[i] = { text: lesson, scope: scope ?? "repo", ...(keywords?.length ? { keywords: keywords.map((k) => k.toLowerCase().trim()).filter(Boolean) } : {}), ...(why?.trim() ? { why: why.trim() } : {}) };
+  for (const { i, decision, id, lesson, scope, keywords, why } of Out.parse(JSON.parse(reply.slice(start, end + 1)))) {
+    if (i < 0 || i >= n || decision === "noise") continue;
+    const base = { scope: scope ?? "repo" as const, ...(keywords?.length ? { keywords: keywords.map((k) => k.toLowerCase().trim()).filter(Boolean) } : {}), ...(why?.trim() ? { why: why.trim() } : {}) };
+    // Only an id from this item's own near list counts: anything else is treated as a new lesson.
+    const target = id ? near?.[i]?.find((x) => x.id.startsWith(id.trim()) && id.trim().length >= 6)?.id : undefined;
+    if (target && (decision === "covered" || (decision === "update" && !lesson?.trim()))) out[i] = { ...base, text: lesson?.trim() ?? "", decision: "covered", target };
+    else if (target && decision === "update") out[i] = { ...base, text: lesson!.trim(), decision: "update", target };
+    else if (lesson?.trim()) out[i] = { ...base, text: lesson.trim() }; // a new lesson: no decision field, as before
+  }
   return out;
 }
 
@@ -210,11 +239,11 @@ export function pickWriter(runner = pickRunner("judge")): (Writer & { runner: Ru
   if (!runner || aiOut()?.provider === runner.name) return null;
   return {
     name: runner.name, runner,
-    write: async (moments) => {
+    write: async (moments, near, opts) => {
       const out: Written[] = [];
       for (let i = 0; i < moments.length; i += 15) {
-        const batch = moments.slice(i, i + 15);
-        out.push(...parseReply(runner.run(buildPrompt(batch)), batch.length));
+        const batch = moments.slice(i, i + 15); const nearBatch = near?.slice(i, i + 15);
+        out.push(...parseReply(runner.run(buildPrompt(batch, nearBatch, opts)), batch.length, nearBatch));
       }
       return out;
     },

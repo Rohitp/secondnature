@@ -57,6 +57,30 @@ export async function learn(opts: { allRepos?: boolean; auto?: boolean; noReview
   return waiting;
 }
 
+/**
+ * The one-time pass over suggestions already waiting: folds near copies into the lesson they repeat or add to.
+ * --dry-run shows what it would do and changes nothing.
+ */
+export async function mergeWaitingCommand(opts: { allRepos?: boolean; dryRun?: boolean }) {
+  const here = opts.allRepos ? null : repoIdentity(process.cwd());
+  if (!opts.allRepos && !here) { console.error("This folder isn't in a git repo. Run it in one, or add --all-repos."); process.exitCode = 1; return; }
+  const writer = pickWriter();
+  if (!writer) { console.error(aiOut() ? aiOutWords(aiOut()!) : "Merging needs your Claude Code or Codex, and neither was found."); process.exitCode = 1; return; }
+  if (!modelCached()) { console.error('The local search model isn\'t downloaded yet. Run "muninn learn" once first.'); process.exitCode = 1; return; }
+  const db = await openDb(); const embed = await loadEmbedder();
+  const { mergeWaiting, mergeReportLines } = await import("../learn/merge-waiting.js");
+  const repos = here ? [here] : (await db.execute("SELECT DISTINCT repo_id FROM lessons WHERE status='proposed' AND repo_id IS NOT NULL ORDER BY repo_id")).rows.map((r) => String(r.repo_id));
+  console.log(`${opts.dryRun ? "Checking (nothing changes)" : "Merging"} waiting suggestions with your ${writer.name === "claude" ? "Claude Code" : "Codex"}…`);
+  let merged = 0, checked = 0;
+  for (const repo of repos) {
+    const r = await mergeWaiting(db, repo, writer, embed, { dryRun: opts.dryRun });
+    await saveUsage(db, writer.runner, "lesson merge pass");
+    merged += r.merged.length; checked += r.checked;
+    if (r.checked) for (const line of mergeReportLines(r, !!opts.dryRun)) console.log(line);
+  }
+  console.log(`\n${opts.dryRun ? "Would merge" : "Merged"} ${merged} of ${checked} waiting suggestion(s).${opts.dryRun || !merged ? "" : " Edits to kept lessons wait for you in muninn ui, as a before and after."}`);
+}
+
 async function learnInner(opts: { allRepos?: boolean; auto?: boolean; noReview?: boolean; verbose?: boolean; review?: boolean }, here: string | null, summaryNotes?: string[]): Promise<number> {
   const cfg = settings();
 
@@ -117,6 +141,9 @@ async function learnInner(opts: { allRepos?: boolean; auto?: boolean; noReview?:
     const withSubs = [...sessions, ...sessions.flatMap((s) => s.subagents ?? [])];
     const r = await learnRepo(db, repo, withSubs, { embed, writer, cutoff: cfg.similarityCutoff, minSessions: cfg.minSessions, notesPerRun: cfg.notesPerRun, extra: [...extra, ...(await (await import("../learn/unanswered.js")).unansweredMoments(db, repo, embed).catch(() => []))] });
     await saveUsage(db, writer?.runner ?? null, "lesson writing");
+    // Merged on arrival instead of new cards: edits to kept lessons wait for the engineer; waiting ones just take the detail.
+    if (r.edits) notes.push(`${r.edits} kept lesson(s) have new wording suggested from later sessions. See the before and after in muninn ui.`);
+    if (r.updated) notes.push(`Added new detail to ${r.updated} waiting suggestion(s) instead of suggesting near copies.`);
     // Long sessions read in chunks by your Claude: what you steered toward, and what the session showed.
     if (writer) {
       try {

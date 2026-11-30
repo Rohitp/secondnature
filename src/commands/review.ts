@@ -3,7 +3,7 @@ import { createInterface, type Interface } from "node:readline/promises";
 import { settings } from "../config.js";
 import { cosine } from "../embed/model.js";
 import { pickToShow } from "../learn/pipeline.js";
-import { addToOlder, combine, decide, getLesson, keywordsInUse, lessonsForKeyword, lessonVectors, listLessons, markShown, type Lesson } from "../store/lessons.js";
+import { addToOlder, applyEdit, combine, decide, dismissEdit, getLesson, keywordsInUse, lessonsForKeyword, lessonVectors, listLessons, markShown, waitingEdits, type Lesson } from "../store/lessons.js";
 
 const STOP = new Set(["about", "after", "always", "before", "because", "never", "should", "their", "there", "these", "those", "using", "which", "would", "could", "answer", "answers", "agent", "lesson", "first", "other", "while", "without", "instead", "every", "where"]);
 /** A keyword the engineer would likely type for this lesson: a command or path in backticks, or its most specific word. */
@@ -106,13 +106,23 @@ async function chooseRoute(db: Client, rl: Interface, l: Lesson, explained: { do
 export async function review(db: Client, repo: string | null, lessons?: Lesson[]) {
   const all = lessons ?? (await listLessons(db, { repo, status: "proposed" }));
   const shown = pickToShow(all, settings().shownPerRun);
-  if (!shown.length) { console.log("No lessons waiting for review."); return; }
+  // New wording for kept lessons, from later sessions: shown first, as a before and after.
+  const edits = lessons ? [] : await waitingEdits(db, repo);
+  if (!shown.length && !edits.length) { console.log("No lessons waiting for review."); return; }
   if (!process.stdin.isTTY) {
-    console.log(`${all.length} lessons waiting. Not a terminal, so nothing changes. Top ${shown.length}:`);
-    for (const l of shown) console.log(`- [${l.signal}] ${l.text}`);
+    if (edits.length) { console.log(`${edits.length} edit(s) to kept lessons waiting:`); for (const e of edits) console.log(`- now:   ${e.before}\n  after: ${e.text}`); }
+    if (shown.length) { console.log(`${all.length} lessons waiting. Not a terminal, so nothing changes. Top ${shown.length}:`); for (const l of shown) console.log(`- [${l.signal}] ${l.text}`); }
     return;
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });
+  for (const e of edits) {
+    console.log(`\nEdit to a kept lesson (${e.lesson_id.slice(0, 8)}):\n  Now:   ${e.before}\n  After: ${e.text}`);
+    if (e.why) console.log(`  Why: ${e.why}`);
+    for (const q of e.quotes.slice(-3)) console.log(`  ${q.tool}: ${q.quote}`);
+    const a = (await rl.question("  (a)pply, (k)eep the old wording, (l)ater? ")).trim().toLowerCase();
+    if (a.startsWith("a")) { await applyEdit(db, e.id); console.log("  Applied."); }
+    else if (a.startsWith("k")) { await dismissEdit(db, e.id); console.log("  Kept the old wording."); }
+  }
   const explained = { done: false };
   let i = 0;
   for (const first of shown) {
