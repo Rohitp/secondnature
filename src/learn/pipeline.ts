@@ -7,17 +7,21 @@ import { findMoments, type Moment, type Signal } from "./signals.js";
 import type { Writer, Written } from "./writer.js";
 
 const NEG = /\b(not|never|don'?t|no|avoid|stop|cannot|won'?t|shouldn'?t|without)\b/i;
-export type LearnResult = { moments: Record<string, number>; written: number; discarded: number; newLessons: number; addedEvidence: number; dropped: number; skippedNoWriter: number; known: number };
+export type LearnResult = { moments: Record<string, number>; written: number; discarded: number; newLessons: number; newFacts: number; addedEvidence: number; dropped: number; skippedNoWriter: number; known: number };
+/** Signals that teach how the project works, not how to behave. They're kept as facts: searchable, never reviewed. */
+export const FACT_SIGNALS = new Set(["explained", "unanswered"]);
+/** Statuses a new moment can add its evidence to: kept or waiting lessons, and facts. */
+const ALIVE = ["live", "proposed", "fact"];
 
 const norm = (s: string) => s.toLowerCase().replace(/\W+/g, " ").trim();
 
-/** Finds moments in a repo's sessions and stores new candidates as proposed. Nothing goes live here. */
 /** Identifies a moment by its quotes, so the writer's verdict can be remembered. */
 export const momentKey = (m: Moment) => createHash("sha1").update(m.signal + "\u0000" + m.quotes.map((q) => `${q.session}\u0000${q.quote}`).sort().join("\u0001")).digest("hex");
 
+/** Finds moments in a repo's sessions and stores new candidates as proposed, and notes as facts. Nothing goes live here. */
 export async function learnRepo(db: Client, repo: string, sessions: Session[], deps: { embed: Embed; writer: Writer | null; cutoff: number; minSessions: number; notesPerRun?: number; extra?: Moment[] }): Promise<LearnResult> {
   const found = [...(await findMoments(sessions, deps.embed, { cutoff: deps.cutoff, minSessions: deps.minSessions })), ...(deps.extra ?? [])];
-  const res: LearnResult = { moments: {}, written: 0, discarded: 0, newLessons: 0, addedEvidence: 0, dropped: 0, skippedNoWriter: 0, known: 0 };
+  const res: LearnResult = { moments: {}, written: 0, discarded: 0, newLessons: 0, newFacts: 0, addedEvidence: 0, dropped: 0, skippedNoWriter: 0, known: 0 };
   for (const m of found) res.moments[m.signal] = (res.moments[m.signal] ?? 0) + 1;
 
   // A moment built from quotes a lesson already holds is that lesson again, however the writer would word it.
@@ -35,7 +39,7 @@ export async function learnRepo(db: Client, repo: string, sessions: Session[], d
       moments.push(m); continue;
     }
     res.known++;
-    if (owner.status === "live" || owner.status === "proposed") { await addEvidence(db, owner.id, m.quotes); await touchSeen(db, owner.id, m.sessions, m.last); }
+    if (ALIVE.includes(owner.status)) { await addEvidence(db, owner.id, m.quotes); await touchSeen(db, owner.id, m.sessions, m.last); }
     else res.dropped++;
   }
 
@@ -62,7 +66,9 @@ export async function learnRepo(db: Client, repo: string, sessions: Session[], d
     const blocked = existing.find((e) => e.vector && ["rejected", "retired"].includes(e.status) && cosine(e.vector, k.vector) >= 0.98);
     if (blocked) { res.dropped++; continue; }
     // The same advice for two roles is two lessons: each role is told only its own.
-    const same = existing.find((e) => e.vector && ["proposed", "live"].includes(e.status) && (e.role ?? null) === (k.m.role ?? null) && cosine(e.vector, k.vector) >= deps.cutoff && NEG.test(e.text) === neg);
+    const fact = FACT_SIGNALS.has(k.m.signal);
+    // A fact can add to a fact; a rule only to a kept or waiting rule.
+    const same = existing.find((e) => e.vector && (fact ? ALIVE : ["proposed", "live"]).includes(e.status) && (e.role ?? null) === (k.m.role ?? null) && cosine(e.vector, k.vector) >= deps.cutoff && NEG.test(e.text) === neg);
     if (same) {
       await addEvidence(db, same.id, k.m.quotes); await touchSeen(db, same.id, k.m.sessions, k.m.last);
       if (k.why) await db.execute({ sql: "UPDATE lessons SET why=? WHERE id=? AND why IS NULL", args: [k.why, same.id] });
@@ -71,10 +77,10 @@ export async function learnRepo(db: Client, repo: string, sessions: Session[], d
       res.addedEvidence++; continue;
     }
     const source = k.m.signal === "repeat" && !deps.writer ? "own_words" : "inferred";
-    const id = await createLesson(db, { repo_id: repo, text: k.text, source, signal: k.m.signal, suggestedScope: k.scope, kind: k.m.signal === "explained" || k.m.signal === "unanswered" ? "note" : "rule", suggestedKeywords: k.keywords, status: "proposed", sessions: k.m.sessions, last_seen: k.m.last, vector: k.vector, by: deps.writer ? `learn:${deps.writer.name}` : "learn", wasted: k.m.wasted, why: k.why, role: k.m.role });
+    const id = await createLesson(db, { repo_id: repo, text: k.text, source, signal: k.m.signal, suggestedScope: k.scope, kind: fact ? "note" : "rule", suggestedKeywords: k.keywords, status: fact ? "fact" : "proposed", sessions: k.m.sessions, last_seen: k.m.last, vector: k.vector, by: deps.writer ? `learn:${deps.writer.name}` : "learn", wasted: k.m.wasted, why: k.why, role: k.m.role });
     await addEvidence(db, id, k.m.quotes);
-    existing.push({ id, status: "proposed", text: k.text, vector: k.vector, role: k.m.role ?? null });
-    res.newLessons++;
+    existing.push({ id, status: fact ? "fact" : "proposed", text: k.text, vector: k.vector, role: k.m.role ?? null });
+    if (fact) res.newFacts++; else res.newLessons++;
   }
   return res;
 }

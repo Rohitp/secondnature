@@ -64,7 +64,7 @@ describe("reading long sessions in chunks", () => {
     const r = await reviewSessions(db, repo, [longSession("s1", 45)], runner, fakeEmbed, { cutoff: 0.85, now: Date.parse(at(44)) + 7 * 3_600_000 });
     expect(r).toMatchObject({ sessions: 1, calls: 2, added: 2 });
     const rows = (await db.execute({ sql: "SELECT id, text, signal, kind, status, suggested_scope, why FROM lessons ORDER BY signal", args: [] })).rows;
-    expect(rows.map((x) => [x.signal, x.kind, x.status, x.suggested_scope])).toEqual([["noticed", "note", "proposed", "repo"], ["steered", "rule", "proposed", "global"]]);
+    expect(rows.map((x) => [x.signal, x.kind, x.status, x.suggested_scope])).toEqual([["noticed", "note", "fact", "repo"], ["steered", "rule", "proposed", "global"]]);
     const ev = async (signal: string) => (await db.execute({ sql: "SELECT quote FROM evidence WHERE lesson_id=(SELECT id FROM lessons WHERE signal=?) ORDER BY quote", args: [signal] })).rows.map((x) => String(x.quote));
     expect(await ev("steered")).toEqual(["explain new names in plain words", "say what that word means"]);
     expect(await ev("noticed")).toEqual(["Failed: Cannot find name 'Api'", "You: fails until you run pnpm gen"]);

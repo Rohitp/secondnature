@@ -29,12 +29,13 @@ describe("questions agents asked that found nothing", () => {
     expect(ms[0]).toMatchObject({ signal: "unanswered" }); expect(ms[0]!.text).toMatch(/^Agents asked muninn 2 times and it found nothing: "how do I run the integration tests\??"$/i);
     expect(ms[0]!.quotes.map((q) => q.tool)).toEqual(["claude-code", "claude-code"]);
   });
-  it("are suggested as a note when your Claude can answer them from history, never kept on their own", async () => {
+  it("are kept as a fact when your Claude can answer them from history: searchable, never waiting for review", async () => {
     const db = await openDb();
     await ask(db, "How do I run the integration tests?"); await ask(db, "how do I run the integration tests");
     const writer = { name: "fake", write: async (ms: { signal: string }[]) => ms.map((m) => (m.signal === "unanswered" ? { text: "Run integration tests with `make test-int`; it needs Docker running.", scope: "repo" as const, keywords: ["integration tests"], why: "Agents asked twice and found nothing." } : null)) };
     await learnRepo(db, repo, [], { embed: fakeEmbed, writer: writer as never, cutoff: 0.9, minSessions: 2, extra: await unansweredMoments(db, repo, fakeEmbed) });
-    const [l] = await listLessons(db, { repo, status: "proposed" });
+    expect(await listLessons(db, { repo, status: "proposed" })).toEqual([]);
+    const [l] = await listLessons(db, { repo, status: "fact" });
     expect(l).toMatchObject({ signal: "unanswered", kind: "note", text: "Run integration tests with `make test-int`; it needs Docker running." });
     expect(await listLessons(db, { repo, status: "live" })).toEqual([]);
   });

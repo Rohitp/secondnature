@@ -42,11 +42,13 @@ export async function learn(opts: { allRepos?: boolean; auto?: boolean; noReview
   const where = here ? "AND repo_id=?" : ""; const args = here ? [here] : [];
   const made = (await db.execute({ sql: `SELECT coalesce(plain,text) t, sessions FROM lessons WHERE status='proposed' AND created_at>=? ${where} ORDER BY sessions DESC LIMIT 5`, args: [started, ...args] })).rows;
   const madeN = Number((await db.execute({ sql: `SELECT count(*) n FROM lessons WHERE status='proposed' AND created_at>=? ${where}`, args: [started, ...args] })).rows[0]?.n ?? 0);
+  const facts = Number((await db.execute({ sql: `SELECT count(*) n FROM lessons WHERE status='fact' AND created_at>=? ${where}`, args: [started, ...args] })).rows[0]?.n ?? 0);
   const again = since ? (await db.execute({ sql: `SELECT DISTINCT coalesce(l.plain,l.text) t FROM evidence e JOIN lessons l ON l.id=e.lesson_id WHERE l.status='live' AND e.seen_at>? AND e.seen_at>=coalesce(l.reviewed_at,l.created_at) ${here ? "AND l.repo_id=?" : ""} LIMIT 3`, args: [since, ...args] })).rows.map((r) => String(r.t)) : [];
   const cut = (s: string, n = 50) => (s.length > n ? `${s.slice(0, s.lastIndexOf(" ", n - 1) > n / 2 ? s.lastIndexOf(" ", n - 1) : n - 1)}…` : s);
   out("");
   if (madeN) { out(`${t.mark.ok()} ${t.plural(madeN, "new lesson")} to review`); for (const r of made) out(t.c.dim(`    ${t.pad(cut(String(r.t).replace(/\s+/g, " ")), 52)}${Number(r.sessions) > 1 ? `in ${r.sessions} sessions` : ""}`)); }
   else out(`${t.mark.ok()} No new lessons this time.`);
+  if (facts) out(`${t.mark.ok()} ${t.plural(facts, "fact")} about how the project works saved to history ${t.c.dim("(searchable, nothing to review)")}`);
   if (again.length) out(`${t.mark.need()} ${again.length === 1 ? "A kept lesson's problem came up again" : `${again.length} kept lessons' problems came up again`}: ${t.c.dim(again.map((x) => cut(x, 40)).join("; "))}`);
   for (const n of notes) out(`${/^Couldn't/.test(n) ? t.mark.fail() : /may be out of date/.test(n) ? t.mark.need() : t.mark.ok()} ${n}`);
   out("");

@@ -51,7 +51,7 @@ export async function storeExplanation(db: Client, id: string, e: Explained, emb
 
 /** Writes the plain line and questions for lessons that don't have them yet: new ones, older ones, and ones whose text changed. */
 export async function fillExplanations(db: Client, runner: Runner, embed: Embed, opts: { ids?: string[]; limit?: number; async?: boolean } = {}): Promise<number> {
-  const where = opts.ids?.length ? `id IN (${opts.ids.map(() => "?").join(",")})` : "plain IS NULL AND status IN ('proposed','live')";
+  const where = opts.ids?.length ? `id IN (${opts.ids.map(() => "?").join(",")})` : "plain IS NULL AND status IN ('proposed','live','fact')";
   const rows = (await db.execute({ sql: `SELECT id,kind,text FROM lessons WHERE ${where} ORDER BY status='live' DESC, created_at DESC LIMIT ?`, args: [...(opts.ids ?? []), opts.limit ?? 90] })).rows;
   let done = 0;
   for (let b = 0; b < rows.length; b += 15) {
