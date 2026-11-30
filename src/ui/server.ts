@@ -25,7 +25,7 @@ import { lessonFileMode, setLessonFile } from "../deliver/local-file.js";
 import { apply, dismiss, listProposals, proposeInstructions, undo } from "../propose/index.js";
 import { repoIdentity } from "../repo/identity.js";
 import { openDb } from "../store/db.js";
-import { addToOlder, combine, decide, ensureRepo, getLesson, keywordsInUse, listLessons } from "../store/lessons.js";
+import { addToOlder, applyEdit, combine, decide, dismissEdit, ensureRepo, getLesson, keywordsInUse, listLessons, waitingEdits } from "../store/lessons.js";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,12 +83,17 @@ function aiState() {
   return { provider: o.provider, words: aiOutWords(o), reason: o.reason, until: o.until, other: findClient(other) ? other : null };
 }
 const routes: Record<string, Handler> = {
-  "GET /api/repos": async (db) => (await db.execute("SELECT r.id, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='proposed') waiting, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='live') live FROM repos r ORDER BY live+waiting DESC, r.id")).rows,
+  "GET /api/repos": async (db) => (await db.execute("SELECT r.id, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='proposed') + (SELECT count(*) FROM lesson_edits e JOIN lessons l ON l.id=e.lesson_id WHERE l.repo_id=r.id AND l.status='live' AND e.status='waiting') waiting, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='live') live FROM repos r ORDER BY live+waiting DESC, r.id")).rows,
   "GET /api/lessons": async (db, q) => {
     const repo = q.get("repo") || null; const status = q.get("status") || "proposed";
     // Kept lessons for every repo are told here too, wherever they were learned, so they're listed here.
     const rows = await listLessons(db, { repo, status, withAllRepos: status === "live" });
     const out = [];
+    // Waiting for review also holds new wording for kept lessons: the lesson, with the edit as a before and after.
+    if (status === "proposed") for (const e of await waitingEdits(db, repo)) {
+      const l = await lessonDetail(db, e.lesson_id);
+      if (l) out.push({ ...l, edit: { id: e.id, before: e.before, after: e.text, why: e.why, quotes: e.quotes, at: e.updated_at } });
+    }
     for (const l of rows.slice(0, 200)) out.push(await lessonDetail(db, l.id));
     return out;
   },
@@ -109,7 +114,10 @@ const routes: Record<string, Handler> = {
   "POST /api/decide": async (db, _q, b) => {
     let id = String(b.id ?? "");
     if (!(await getLesson(db, id))) throw new Error("No lesson with that id.");
-    if (b.action === "reject") await decide(db, id, { status: "rejected" });
+    // New wording suggested for a kept lesson: take it, or keep the lesson's words.
+    if (b.action === "apply_edit") id = await applyEdit(db, String(b.edit ?? ""));
+    else if (b.action === "dismiss_edit") id = await dismissEdit(db, String(b.edit ?? ""));
+    else if (b.action === "reject") await decide(db, id, { status: "rejected" });
     else if (b.action === "retire") await decide(db, id, { status: "retired" });
     else if (b.action === "keep" || b.action === "save") {
       const keywords = String(b.keywords ?? "").toLowerCase().split(",").map((k) => k.trim()).filter(Boolean);

@@ -162,3 +162,70 @@ export async function addToOlder(db: Client, newId: string, olderId: string, tex
   await db.execute({ sql: "UPDATE lessons SET why=coalesce(why,(SELECT why FROM lessons WHERE id=?)) WHERE id=?", args: [newId, older.id] });
   return older.id;
 }
+
+/** New wording for a lesson nobody has kept yet (a waiting suggestion or a fact): applied at once, no review needed. */
+export async function reword(db: Client, id: string, text: string, by: string, vector?: Float32Array) {
+  await db.execute({ sql: "UPDATE lessons SET text=?, plain=NULL, updated_at=? WHERE id=?", args: [text, now(), id] });
+  if (vector) await db.execute({ sql: "UPDATE lessons SET embedding=vector32(?) WHERE id=?", args: [`[${[...vector].join(",")}]`, id] });
+  await db.execute({ sql: "DELETE FROM lessons_fts WHERE lesson_id=?", args: [id] });
+  await db.execute({ sql: "INSERT INTO lessons_fts (lesson_id,text) VALUES (?,?)", args: [id, text] });
+  await db.execute({ sql: "DELETE FROM lesson_questions WHERE lesson_id=?", args: [id] });
+  await version(db, id, by);
+}
+/** Retires a waiting suggestion that another lesson already holds, moving its evidence there. */
+export async function mergeInto(db: Client, fromId: string, intoId: string, by: string) {
+  await db.execute({ sql: "INSERT OR IGNORE INTO evidence (lesson_id,tool,session,seen_at,quote) SELECT ?,tool,session,seen_at,quote FROM evidence WHERE lesson_id=?", args: [intoId, fromId] });
+  await db.execute({ sql: "UPDATE lessons SET sessions=max(sessions,(SELECT sessions FROM lessons WHERE id=?)), last_seen=max(coalesce(last_seen,''),coalesce((SELECT last_seen FROM lessons WHERE id=?),'')), why=coalesce(why,(SELECT why FROM lessons WHERE id=?)), updated_at=? WHERE id=?", args: [fromId, fromId, fromId, now(), intoId] });
+  await db.execute({ sql: "UPDATE lessons SET status='retired', updated_at=? WHERE id=?", args: [now(), fromId] });
+  await version(db, fromId, by);
+}
+
+export type Quote = { tool: string; session: string; ts: string; quote: string };
+export type LessonEdit = { id: string; lesson_id: string; text: string; why: string | null; quotes: Quote[]; by: string; status: string; created_at: string; updated_at: string };
+const editRow = (r: Record<string, unknown>): LessonEdit => ({ id: String(r.id), lesson_id: String(r.lesson_id), text: String(r.text), why: r.why == null ? null : String(r.why), quotes: JSON.parse(String(r.quotes ?? "[]")), by: String(r.by), status: String(r.status), created_at: String(r.created_at), updated_at: String(r.updated_at) });
+/** The edit waiting on a lesson, if any. */
+export async function waitingEdit(db: Client, lessonId: string): Promise<LessonEdit | null> {
+  const r = (await db.execute({ sql: "SELECT * FROM lesson_edits WHERE lesson_id=? AND status='waiting' ORDER BY updated_at DESC LIMIT 1", args: [lessonId] })).rows[0];
+  return r ? editRow(r as Record<string, unknown>) : null;
+}
+/** An edit by id, or by the start of its id. */
+export async function getEdit(db: Client, id: string): Promise<LessonEdit | null> {
+  const r = (await db.execute({ sql: "SELECT * FROM lesson_edits WHERE id=? OR id LIKE ?", args: [id, `${id}%`] })).rows[0];
+  return r ? editRow(r as Record<string, unknown>) : null;
+}
+/**
+ * Suggests new wording for a kept lesson, from a new suggestion that adds to it. Nothing changes for agents until
+ * the engineer applies it. One edit waits per lesson: a later one takes its place, and keeps the quotes of both.
+ */
+export async function proposeEdit(db: Client, lessonId: string, e: { text: string; why?: string | null; quotes: Quote[]; by: string }): Promise<string> {
+  const old = await waitingEdit(db, lessonId); const t = now();
+  if (old) {
+    const seen = new Set(old.quotes.map((q) => `${q.session}\u0000${q.quote}`));
+    const quotes = [...old.quotes, ...e.quotes.filter((q) => !seen.has(`${q.session}\u0000${q.quote}`))].slice(-20);
+    await db.execute({ sql: "UPDATE lesson_edits SET text=?, why=coalesce(?,why), quotes=?, by=?, updated_at=? WHERE id=?", args: [e.text, e.why ?? null, JSON.stringify(quotes), e.by, t, old.id] });
+    return old.id;
+  }
+  const id = randomUUID();
+  await db.execute({ sql: "INSERT INTO lesson_edits (id,lesson_id,text,why,quotes,by,status,created_at,updated_at) VALUES (?,?,?,?,?,?,'waiting',?,?)", args: [id, lessonId, e.text, e.why ?? null, JSON.stringify(e.quotes.slice(-20)), e.by, t, t] });
+  return id;
+}
+/** Edits waiting on kept lessons, newest first, with the lesson's current words. */
+export async function waitingEdits(db: Client, repo: string | null): Promise<(LessonEdit & { before: string; repo_id: string | null; scope: string })[]> {
+  const r = await db.execute({ sql: `SELECT e.*, l.text before, l.repo_id, l.scope FROM lesson_edits e JOIN lessons l ON l.id=e.lesson_id WHERE e.status='waiting' AND l.status='live' ${repo ? "AND (l.repo_id=? OR l.scope='global')" : ""} ORDER BY e.updated_at DESC`, args: repo ? [repo] : [] });
+  return r.rows.map((x) => ({ ...editRow(x as Record<string, unknown>), before: String(x.before), repo_id: x.repo_id == null ? null : String(x.repo_id), scope: String(x.scope) }));
+}
+/** A person's yes to an edit: the lesson takes the new wording. */
+export async function applyEdit(db: Client, editId: string): Promise<string> {
+  const e = await getEdit(db, editId);
+  if (!e || e.status !== "waiting") throw new Error("That edit isn't waiting any more.");
+  await decide(db, e.lesson_id, { text: e.text });
+  await db.execute({ sql: "UPDATE lesson_edits SET status='applied', decided_at=? WHERE id=?", args: [now(), e.id] });
+  return e.lesson_id;
+}
+/** A person's no to an edit: the lesson keeps its words. */
+export async function dismissEdit(db: Client, editId: string): Promise<string> {
+  const e = await getEdit(db, editId);
+  if (!e || e.status !== "waiting") throw new Error("That edit isn't waiting any more.");
+  await db.execute({ sql: "UPDATE lesson_edits SET status='dismissed', decided_at=? WHERE id=?", args: [now(), e.id] });
+  return e.lesson_id;
+}
