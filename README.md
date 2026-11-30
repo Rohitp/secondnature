@@ -34,7 +34,7 @@ You tell an agent the same things over and over: "explain it step by step", "the
    Your own Claude (or Codex) turns each one into a short lesson.
 2. **You decide what's kept.** Lessons arrive as suggestions. Nothing reaches an agent until you add it.
 3. **It keeps your sessions searchable.** Every exchange is stored, redacted, so "how did we fix the webhook last month?" has an answer, for you (`muninn recall`) and for your agents, who are told they can look.
-4. **It tells your agents when it matters.** At the start of a session, when a word you chose comes up, or when a command fails the way it has before. It also hands the next session a short note of where you left off, and keeps a running plan for each branch you work on (goal, what's open, decisions, what's done) that you can edit and, if you like, keep in the repo as `PLAN.md`.
+4. **It tells your agents when it matters.** At the start of a session, when a word you chose comes up, or when a command fails the way it has before. It also hands the next session a short note of where you left off, and keeps a running plan for each branch you work on (goal, what's open, decisions, what's done). Agents keep that plan; you read it, and to change it you tell an agent. If you like, muninn also keeps it in the repo as `PLAN.md`.
 
 It also proposes changes to what your agents read, each one waiting for you to apply or dismiss, and undoable:
 
