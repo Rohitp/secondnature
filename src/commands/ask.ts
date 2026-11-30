@@ -61,7 +61,8 @@ export async function originOf(db: Client, l: { id: string; source: string; sign
 export const stem = (w: string) => { const b = w.replace(/(ing|ed|es|s)$/, ""); return b.length >= 4 ? b : w; };
 
 export async function askData(db: Client, q: string, here: string | null, opts: { includeWaiting?: boolean; embed?: Embed } = {}): Promise<AskHit[]> {
-  const statuses = opts.includeWaiting ? "('live','proposed')" : "('live')";
+  // Facts (notes about how the project works) are never reviewed, but always searchable.
+  const statuses = opts.includeWaiting ? "('live','fact','proposed')" : "('live','fact')";
   const ranks = new Map<string, number>(); const matched = new Map<string, string>();
   const add = (ids: string[]) => ids.forEach((id, i) => ranks.set(id, (ranks.get(id) ?? 0) + 1 / (60 + i)));
   const words = (q.toLowerCase().match(/[a-z0-9_]{3,}/g) ?? []).filter((w) => !STOP.has(w));
@@ -128,7 +129,7 @@ export async function ask(args: string[]) {
   const { currentBranch } = await import("../handoff/handoff.js");
   const who = whoIsAsking();
   const out = hits.length
-    ? hits.map((r) => `- ${r.text}${r.plain ? `\n  In short: ${r.plain}` : ""}\n  ${r.where}, kept ${r.kind === "note" ? "note" : "lesson"}. ${r.origin}.`).join("\n")
+    ? hits.map((r) => `- ${r.text}${r.plain ? `\n  In short: ${r.plain}` : ""}\n  ${r.where}, ${r.status === "fact" ? "fact" : `kept ${r.kind === "note" ? "note" : "lesson"}`}. ${r.origin}.`).join("\n")
     : past.length ? `No kept lesson matches. From past sessions:\n\n${recallText(past, false)}` : "No kept lesson or past session matches.";
   const found = hits.length ? hits.map((h) => ({ kind: (h.kind === "note" ? "note" : "lesson") as "note" | "lesson", id: h.id })) : past.map((h) => ({ kind: "session" as const, id: h.session }));
   await recordQuery(db, { repo, branch: repo ? currentBranch(process.cwd()) : null, session: who.session, tool: who.tool, surface: "ask", query: q, results: found.length, result_ids: found, ms: Date.now() - t0, answer: out });

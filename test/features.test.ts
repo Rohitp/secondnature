@@ -63,16 +63,17 @@ describe("notes", () => {
     expect(isExplanation("fix the tests please")).toBe(false);
     expect(isExplanation("Why does this fail on CI and not locally? What changed in the last commit that matters here? Is it the lockfile or the node version? Can you check both of them for me?")).toBe(false);
   });
-  it("becomes a proposed note with keywords, and a writer's no is remembered", async () => {
+  it("becomes a fact with keywords (never waiting for review), and a writer's no is remembered", async () => {
     const db = await openDb(); await ensureRepo(db, "r", "/x");
     const s = [session("a", 1, [EXPLAIN]), session("b", 2, [EXPLAIN.replace("F1", "precision")])];
     expect((await findMoments(s, fakeEmbed, { cutoff: 0.85, minSessions: 3 })).filter((m) => m.signal === "explained")).toHaveLength(2);
     let calls = 0;
     const writer: Writer = { name: "fake", write: async (ms) => { calls += ms.length; return ms.map((m, i) => (i === 0 ? { text: "The contract benchmark scores parser output against gold JSON with the v4 scorer.", scope: "repo" as const, keywords: ["benchmark"] } : null)); } };
     const r = await learnRepo(db, "r", s, { embed: fakeEmbed, writer, cutoff: 0.85, minSessions: 3 });
-    expect(r).toMatchObject({ newLessons: 1, discarded: 1 });
+    expect(r).toMatchObject({ newLessons: 0, newFacts: 1, discarded: 1 });
     const [note] = await listLessons(db, { repo: "r" });
-    expect(note).toMatchObject({ kind: "note", status: "proposed", suggested_keywords: '["benchmark"]' });
+    expect(note).toMatchObject({ kind: "note", status: "fact", suggested_keywords: '["benchmark"]' });
+    expect(await listLessons(db, { repo: "r", status: "proposed" })).toEqual([]);
     await learnRepo(db, "r", s, { embed: fakeEmbed, writer, cutoff: 0.85, minSessions: 3 });
     expect(calls).toBe(2);
   });

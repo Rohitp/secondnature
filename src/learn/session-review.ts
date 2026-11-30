@@ -114,7 +114,7 @@ const bookmarkKey = (s: Session) => `reviewed:${s.id}`;
 /** Reads the unread chunks of a repo's long sessions and stores what checks out as suggestions. Returns what it did. */
 export async function reviewSessions(db: Client, repo: string, sessions: Session[], runner: Runner, embed: Embed, opts: { cutoff: number; now?: number }): Promise<{ sessions: number; calls: number; added: number; known: number }> {
   const res = { sessions: 0, calls: 0, added: 0, known: 0 };
-  const known = (await db.execute({ sql: "SELECT text FROM lessons WHERE (repo_id=? OR scope='global') AND status IN ('live','proposed')", args: [repo] })).rows.map((r) => String(r.text));
+  const known = (await db.execute({ sql: "SELECT text FROM lessons WHERE (repo_id=? OR scope='global') AND status IN ('live','proposed','fact')", args: [repo] })).rows.map((r) => String(r.text));
   const existing = await lessonVectors(db, repo);
   const last = (s: Session) => s.events.at(-1)?.ts ?? "";
   for (const s of [...sessions].sort((a, b) => last(b).localeCompare(last(a)))) {
@@ -140,16 +140,18 @@ export async function reviewSessions(db: Client, repo: string, sessions: Session
           quote: (it.kind === "insight" ? `${q.line.who === "ENGINEER" ? "You" : q.line.who === "AGENT" ? "Agent" : "Failed"}: ` : "") + redact(q.quote).slice(0, 240),
         }));
         if (existing.find((e) => e.vector && ["rejected", "retired"].includes(e.status) && cosine(e.vector, vector) >= 0.98)) continue;
-        const same = existing.find((e) => e.vector && ["proposed", "live"].includes(e.status) && cosine(e.vector, vector) >= opts.cutoff);
-        if (same) { await addEvidence(db, same.id, quotes); await touchSeen(db, same.id, 1, quotes.at(-1)?.ts ?? ""); res.known++; continue; }
         const keywords = (it.keywords ?? []).map((k) => String(k).toLowerCase().trim()).filter(Boolean).slice(0, 3);
+        // An insight tied to a word is a fact about the project: kept for search, never waiting for review.
+        const fact = it.kind === "insight" && keywords.length > 0;
+        const same = existing.find((e) => e.vector && (fact ? ["proposed", "live", "fact"] : ["proposed", "live"]).includes(e.status) && cosine(e.vector, vector) >= opts.cutoff);
+        if (same) { await addEvidence(db, same.id, quotes); await touchSeen(db, same.id, 1, quotes.at(-1)?.ts ?? ""); res.known++; continue; }
         const id = await createLesson(db, {
           repo_id: repo, text, source: "inferred", signal: it.kind === "steer" ? "steered" : "noticed", suggestedScope: it.scope === "global" ? "global" : "repo",
-          kind: it.kind === "insight" && keywords.length ? "note" : "rule", suggestedKeywords: keywords.length ? keywords : undefined,
-          status: "proposed", sessions: 1, last_seen: quotes.at(-1)?.ts ?? null, vector, by: `review:${runner.name}`, why: it.why?.trim() || undefined,
+          kind: fact ? "note" : "rule", suggestedKeywords: keywords.length ? keywords : undefined,
+          status: fact ? "fact" : "proposed", sessions: 1, last_seen: quotes.at(-1)?.ts ?? null, vector, by: `review:${runner.name}`, why: it.why?.trim() || undefined,
         });
         await addEvidence(db, id, quotes);
-        existing.push({ id, status: "proposed", text, vector }); known.push(text);
+        existing.push({ id, status: fact ? "fact" : "proposed", text, vector }); known.push(text);
         res.added++;
       }
       await db.execute({ sql: "INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)", args: [bookmarkKey(s), String(c.to)] });

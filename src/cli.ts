@@ -12,7 +12,7 @@ const USAGE = `muninn: lessons that carry across coding sessions
                                 Find lessons in your logs (--review: keep or skip them here)
   muninn review                 Review lessons that are waiting
   muninn add "text" [--always-on] [--trigger word] [--global]
-  muninn list [--all] [--status proposed|live|rejected|retired]
+  muninn list [--all] [--status proposed|live|fact|rejected|retired]
   muninn show <id>
   muninn edit <id> [--text "..."] [--always-on|--not-always-on] [--trigger word] [--global|--repo-scope]
   muninn retire <id>
