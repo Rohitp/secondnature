@@ -54,3 +54,24 @@ describe("when the AI runs out of usage", () => {
     expect(aiOut()).toBeNull();
   });
 });
+
+describe("when the AI client's login has expired", () => {
+  it("pauses with words that say how to sign in again, and keeps when it began across retries", () => {
+    const o = noteOut("claude", "Failed to authenticate: OAuth session expired and could not be refreshed")!;
+    expect(o.kind).toBe("auth");
+    expect(aiOutWords(o)).toMatch(/login has expired.*claude auth login/);
+    expect(aiOut()).toMatchObject({ kind: "auth" });
+    const again = noteOut("claude", "Failed to authenticate: OAuth session expired")!;
+    expect(again.at).toBe(o.at);
+  });
+
+  it("stops calls at once and tells agents their start note may be behind", async () => {
+    standIn("Failed to authenticate: OAuth session expired and could not be refreshed", 1);
+    const runner = pickRunner("judge")!;
+    expect(() => runner.run("hi")).toThrow(/login has expired/);
+    await expect(runner.runAsync!("hi")).rejects.toMatchObject({ name: "AiUnavailable" });
+    const { handoffText } = await import("../src/handoff/handoff.js");
+    const text = handoffText({ id: "h", repo_id: "r", branch: "main", session: "s", tool: "claude-code", text: "Did things.", created_at: new Date().toISOString() } as never);
+    expect(text).toMatch(/^muninn's AI steps are paused \(its login has expired\)/);
+  });
+});

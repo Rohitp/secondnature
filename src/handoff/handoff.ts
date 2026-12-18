@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { eventLine, OWN_RUN_MARK, type Session } from "../logs/types.js";
 import { redact } from "../privacy/redact.js";
 import { repoIdentity } from "../repo/identity.js";
-import type { Runner } from "../learn/writer.js";
+import { aiOut, type Runner } from "../learn/writer.js";
 
 export type Handoff = { id: string; repo_id: string; branch: string; session: string; tool: string; text: string; created_at: string };
 const MAX_INPUT = 14_000;
@@ -96,7 +96,10 @@ export function age(iso: string, now = Date.now()): string {
 /** The handoff as the next session reads it. An old one is still given, with its age and a nudge to check what changed since. */
 export const handoffText = (h: Handoff, staleDays = 7, now = Date.now()) => {
   const old = now - Date.parse(h.created_at) > staleDays * 86_400_000;
-  return `Where the last session on branch ${h.branch} left off (${TOOL_NAMES[h.tool] ?? h.tool}, ${age(h.created_at, now)}). Written by muninn from that session's log. Check it against the code before relying on it${old ? `. It's ${age(h.created_at, now)} old, so run git log to see what changed since, and treat its next steps as possibly out of date` : ""}:\n${h.text}`;
+  // When muninn can't write notes, a newer session may have left none: say so, so the agent doesn't take this one as current.
+  const out = aiOut();
+  const paused = out ? `muninn's AI steps are paused (${out.kind === "auth" ? "its login has expired" : out.kind === "rate" ? "rate-limited" : "out of usage"}), so later sessions may have no note and this one may be behind. Tell the engineer if they rely on it.\n` : "";
+  return `${paused}Where the last session on branch ${h.branch} left off (${TOOL_NAMES[h.tool] ?? h.tool}, ${age(h.created_at, now)}). Written by muninn from that session's log. Check it against the code before relying on it${old ? `. It's ${age(h.created_at, now)} old, so run git log to see what changed since, and treat its next steps as possibly out of date` : ""}:\n${h.text}`;
 };
 
 /** A session that carried on this long after its handoff was written gets a new one: the old one stops where it was written. */

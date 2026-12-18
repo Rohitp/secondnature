@@ -117,10 +117,12 @@ import { ensureHome, home, settings } from "../config.js";
  * (writing lessons, handoffs, PR notes, run findings, Ask) wait; everything else, including telling agents their
  * lessons, keeps working. Missed handoffs are written by the next scan once it's back.
  */
-export type AiOut = { provider: string; reason: string; at: string; until: string; kind?: "usage" | "rate" };
+export type AiOut = { provider: string; reason: string; at: string; until: string; kind?: "usage" | "rate" | "auth" };
 const OUT_FILE = () => join(home(), "ai-out.json");
 /** What a client says when its usage, credits or quota are used up. Overloaded servers and timeouts don't count. */
 export const OUT_OF_USAGE = /credit balance|usage limit|limit reached|limit (?:will )?reset|out of (?:credits|usage|extra usage)|insufficient[_ ]quota|quota (?:exceeded|exhausted)|exceeded your current quota|billing|payment required|rate[_ ]limit|too many requests|\b429\b/i;
+/** What a client says when it is signed out or its login has expired. Nothing works until the engineer signs in again. */
+export const SIGNED_OUT = /oauth (?:session|token)[^.]*expired|failed to authenticate|not logged in|please (?:run )?\/?login|invalid (?:api[_ ]key|x-api-key)|authentication[_ ]error|\b401\b/i;
 export class AiUnavailable extends Error {
   constructor(public out: AiOut) { super(aiOutWords(out)); this.name = "AiUnavailable"; }
 }
@@ -143,6 +145,7 @@ export function aiOutWords(o: AiOut): string {
   const who = o.provider === "codex" ? "Codex" : "Claude";
   const until = new Date(o.until);
   const when = until.getTime() - Date.now() < 20 * 3600_000 ? until.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : until.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  if (o.kind === "auth") return `Your ${who} login has expired, so muninn's AI steps are paused: where-you-left-off notes, plan updates and new lessons are not being written. Run \`${o.provider === "codex" ? "codex login" : "claude auth login"}\` in a terminal to fix it.`;
   return `Your ${who} is ${o.kind === "rate" ? "rate-limited" : "out of usage"}, so muninn's AI steps are paused until about ${when}. Everything else keeps working.`;
 }
 /** The current pause, or null. A pause whose time has passed is cleared, so the next call tries again. */
@@ -150,13 +153,22 @@ export function aiOut(): AiOut | null {
   try {
     const o = JSON.parse(readFileSync(OUT_FILE(), "utf8")) as AiOut;
     if (Date.parse(o.until) > Date.now()) return o;
+    // A sign-in problem stays on record after its retry time, so the next call that fails the same way keeps when it began.
+    if (o.kind === "auth") return null;
     rmSync(OUT_FILE(), { force: true });
   } catch { /* none */ }
   return null;
 }
 export function clearAiOut() { rmSync(OUT_FILE(), { force: true }); }
-/** Records that a client is out of usage, when what it said shows that, and returns the pause; null for any other failure. */
+/** Records that a client is out of usage or signed out, when what it said shows that, and returns the pause; null for any other failure. */
 export function noteOut(provider: string, said: string): AiOut | null {
+  if (SIGNED_OUT.test(said)) {
+    // Signed out: try again every 30 minutes, so the pause lifts soon after the engineer signs in. It keeps its first time, so the UI can say how long it has lasted.
+    let was: AiOut | null = null; try { was = JSON.parse(readFileSync(OUT_FILE(), "utf8")); } catch { /* none */ }
+    const o: AiOut = { provider, reason: said.replace(/\s+/g, " ").trim().slice(0, 200), at: was?.kind === "auth" ? was.at : new Date().toISOString(), until: new Date(Date.now() + 30 * 60_000).toISOString(), kind: "auth" };
+    try { ensureHome(); writeFileSync(OUT_FILE(), JSON.stringify(o)); } catch { /* the error still says it */ }
+    return o;
+  }
   if (!OUT_OF_USAGE.test(said)) return null;
   // A short rate limit with no reset time is waited out for 10 minutes, a used-up allowance for an hour.
   const brief = /rate[_ ]limit|too many requests|\b429\b/i.test(said) && !/credit|usage limit|quota|billing|payment/i.test(said);

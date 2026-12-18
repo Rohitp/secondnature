@@ -80,7 +80,7 @@ async function planView(db: Client, repo: string, branch: string | null) {
 function aiState() {
   const o = aiOut(); if (!o) return null;
   const other = o.provider === "claude" ? "codex" : "claude";
-  return { provider: o.provider, words: aiOutWords(o), reason: o.reason, until: o.until, other: findClient(other) ? other : null };
+  return { provider: o.provider, kind: o.kind ?? "usage", words: aiOutWords(o), reason: o.reason, since: o.at, until: o.until, other: findClient(other) ? other : null };
 }
 const routes: Record<string, Handler> = {
   "GET /api/repos": async (db) => (await db.execute("SELECT r.id, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='proposed') + (SELECT count(*) FROM lesson_edits e JOIN lessons l ON l.id=e.lesson_id WHERE l.repo_id=r.id AND l.status='live' AND e.status='waiting') waiting, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='live') live FROM repos r ORDER BY live+waiting DESC, r.id")).rows,
