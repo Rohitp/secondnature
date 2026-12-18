@@ -1439,7 +1439,7 @@ function aiNotice() {
   const a = data?.scan?.ai; if (!a) return "";
   const other = a.other === "codex" ? "Codex" : a.other === "claude" ? "Claude Code" : null;
   return `<div class="ainote" role="status"><div class="grow"><strong>${esc(a.words)}</strong>
-    <p>Paused until then: writing new lessons, handoffs and plan updates, PR notes, run findings and Ask. Still working: agents are told the lessons you kept, history search, and lessons from things you said word for word more than once. Sessions from now are caught up once it's back.</p>
+    <p>${a.kind === "auth" ? `Paused since ${esc(new Date(a.since).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}` : "Paused until then"}: writing new lessons, handoffs and plan updates, PR notes, run findings and Ask. Still working: agents are told the lessons you kept, history search, and lessons from things you said word for word more than once. Sessions from now are caught up once it's back.</p>
     <p style="color:var(--muted)">It said: “${esc(a.reason)}”</p></div>
     <div class="acts"><button class="btn" data-ai-retry>Try again now</button>${other ? `<button class="btn2" data-ai-switch="${esc(a.other)}">Use ${other} instead</button>` : ""}</div></div>`;
 }
