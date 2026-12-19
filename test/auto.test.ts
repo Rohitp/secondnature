@@ -1,15 +1,62 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { longScanDue, releaseLock, scanDue, stamp, takeLock } from "../src/commands/auto.js";
+import { logChangesSince, longScanDue, releaseLock, scanDue, scanStalled, stamp, takeLock } from "../src/commands/auto.js";
 import { install, installLearnHook, installed, removeLearnHook } from "../src/commands/install.js";
 import { tmp, useHome, write } from "./helpers.js";
 
 beforeEach(() => { useHome(); process.env.MUNINN_LOG_ROOT = tmp(); delete process.env.MUNINN_INTERNAL; });
 const H = 3_600_000;
 describe("automatic scans", () => {
+  const at = Date.UTC(2026, 11, 18, 12);
+  const log = (path: string) => join(process.env.MUNINN_LOG_ROOT!, path);
+  const touch = (file: string, time: number) => utimesSync(file, new Date(time), new Date(time));
+
+  it("runs when five existing logs change even if an old log disappears", () => {
+    const old = log("claude/projects/p/old.jsonl");
+    const files = [
+      "claude/projects/p/a.jsonl", "claude/projects/p/b.jsonl",
+      "codex/sessions/2026/rollout-c.jsonl", "cursor/projects/p/agent-transcripts/d/d.jsonl",
+      "antigravity/antigravity-ide/brain/e/.system_generated/logs/transcript.jsonl",
+    ].map(log);
+    for (const file of [old, ...files]) {
+      write(file, [{}]);
+      touch(file, at - H);
+    }
+    stamp(at);
+    rmSync(old);
+    for (const file of files) touch(file, at + H);
+    expect(scanDue(at + H)).toBe(true);
+  });
+
+  it("counts a growing session once", () => {
+    const file = log("claude/projects/p/a.jsonl");
+    write(file, [{}]);
+    touch(file, at);
+    stamp(at);
+    expect(logChangesSince(at).changed).toBe(0);
+    for (let i = 0; i < 5; i++) appendFileSync(file, "{}\n");
+    touch(file, at + H);
+    expect(logChangesSince(at).changed).toBe(1);
+    expect(scanDue(at + H)).toBe(false);
+  });
+
+  it("warns only when the newest change is more than six hours after the stamp", () => {
+    expect(scanStalled()).toBeNull();
+    stamp(at);
+    expect(scanStalled()).toBeNull();
+    const a = log("claude/projects/p/a.jsonl"), b = log("claude/projects/p/b.jsonl");
+    write(a, [{}]);
+    write(b, [{}]);
+    touch(a, at + H);
+    touch(b, at + 6 * H);
+    expect(scanStalled()).toBeNull();
+    touch(b, at + 6 * H + 1000);
+    expect(scanStalled()).toEqual({ since: new Date(at).toISOString(), changed: 2 });
+  });
+
   it("runs first, waits a day, and also runs after 5 new sessions", () => {
-    const now = Date.now();
+    const now = Date.now() - 1000;
     expect(scanDue(now)).toBe(true);
     stamp(now);
     expect(scanDue(now + H)).toBe(false);
