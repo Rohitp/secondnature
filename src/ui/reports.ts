@@ -1,0 +1,88 @@
+import { Worker } from "node:worker_threads";
+import type { Client } from "@libsql/client";
+import { reportData } from "../commands/report.js";
+import { judgeLessons, type Proof } from "../learn/proof.js";
+import type { Run } from "../workflow/runs.js";
+import type { Handler } from "./server.js";
+
+function logReader() {
+  const worker = import.meta.url.endsWith(".ts")
+    ? new Worker(`require("tsx/cjs"); import("tsx/esm/api").then(m => m.tsImport("./log-report.ts", ${JSON.stringify(import.meta.url)}))`, { eval: true })
+    : new Worker(new URL("./log-report.js", import.meta.url), { execArgv: [] });
+  let next = 0;
+  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (e: Error) => void }>();
+  const idle = setTimeout(() => stop(), 120_000).unref();
+  function stop(error = new Error("Reading sessions stopped.")) {
+    clearTimeout(idle);
+    for (const task of pending.values()) task.reject(error);
+    pending.clear();
+    void worker.terminate();
+    if (reader?.stop === stop) reader = undefined;
+  }
+  worker.on("error", stop);
+  worker.on("exit", () => { if (pending.size) stop(); });
+  worker.on("message", ({ id, value, error }) => {
+    const task = pending.get(id);
+    if (error) task?.reject(new Error(error)); else task?.resolve(value);
+    pending.delete(id);
+    idle.refresh();
+    if (!pending.size) worker.unref();
+  });
+  return { stop, read: (repo: string | null, days?: number) => new Promise<unknown>((resolve, reject) => {
+    worker.ref();
+    pending.set(++next, { resolve, reject });
+    worker.postMessage({ id: next, repo, days });
+  }) };
+}
+let reader: ReturnType<typeof logReader> | undefined;
+export const insights = (repo: string | null, days: number) => (reader ??= logReader()).read(repo, days);
+
+export async function savedProof(db: Client, repo: string | null): Promise<Proof> {
+  const trims = await db.execute({ sql: "SELECT 1 FROM proposals WHERE kind='trim' AND status='applied' AND (? IS NULL OR repo_id=?) LIMIT 1", args: [repo, repo] });
+  if (trims.rows.length) return (reader ??= logReader()).read(repo) as Promise<Proof>;
+  // The scan already stored each session's start. Count a parent just once,
+  // even if an older run also contains it.
+  const runs = await db.execute({ sql: "SELECT data FROM runs WHERE ? IS NULL OR repo_id=?", args: [repo, repo] });
+  const starts = new Map<string, string>();
+  for (const r of runs.rows) for (const s of (JSON.parse(String(r.data)) as Run).sessions)
+    if (!s.parent_session && s.started_at && s.started_at < (starts.get(s.id) ?? "9999")) starts.set(s.id, s.started_at);
+  return judgeLessons(db, repo, await reportData(db, repo, []), [...starts.values()]);
+}
+
+type Entry = { compute: () => Promise<unknown>; result?: Promise<unknown>; at: number };
+const caches = new WeakMap<Client, { stamp: string; revision: string; entries: Map<string, Entry> }>();
+function refresh(entry: Entry) {
+  entry.at = Infinity;
+  const result = entry.result = entry.compute();
+  result.then(() => { if (result === entry.result) entry.at = Date.now(); },
+    () => { if (result === entry.result) entry.result = undefined; });
+  return result;
+}
+export async function checkScan(db: Client, force = false) {
+  const { rows } = await db.execute("SELECT key,value FROM meta WHERE key IN ('last_learn','lesson_revision')");
+  const read = (key: string) => String(rows.find(r => r.key === key)?.value ?? "");
+  const stamp = read("last_learn"), revision = read("lesson_revision");
+  const cache = caches.get(db);
+  if (!cache) caches.set(db, { stamp, revision, entries: new Map() });
+  else if (force || cache.stamp !== stamp || cache.revision !== revision) {
+    if (cache.stamp !== stamp) reader?.stop();
+    cache.stamp = stamp;
+    cache.revision = revision;
+    for (const entry of cache.entries.values()) refresh(entry);
+  }
+}
+export function cachedReport(name: string, handler: Handler): Handler {
+  return async (db, q) => {
+    await checkScan(db);
+    const entries = caches.get(db)!.entries;
+    const key = JSON.stringify([name, q.get("repo") || null, q.get("days")]);
+    let entry = entries.get(key);
+    if (!entry) {
+      if (entries.size >= 12) entries.delete(entries.keys().next().value!);
+      const args = new URLSearchParams(q);
+      entry = { compute: () => handler(db, args, {}), at: 0 };
+      entries.set(key, entry);
+    }
+    return !entry.result || Date.now() - entry.at > 300_000 ? refresh(entry) : entry.result;
+  };
+}

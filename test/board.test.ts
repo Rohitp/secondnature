@@ -39,7 +39,7 @@ it("upgrades a populated version 32 database without losing notes",async () => {
   db.close();
   db = await openDb();
   expect((await db.execute("SELECT * FROM plan_notes")).rows[0]).toMatchObject({text:"Still here",session:null,options:null});
-  expect((await db.execute("SELECT value FROM meta WHERE key='schema_version'")).rows[0]?.value).toBe("33");
+  expect((await db.execute("SELECT value FROM meta WHERE key='schema_version'")).rows[0]?.value).toBe("34");
 });
 
 it.each(["PostToolUse","UserPromptSubmit","SessionStart"])("delivers once on %s and clears waiting",async hook_event_name => {

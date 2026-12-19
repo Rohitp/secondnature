@@ -60,7 +60,7 @@ export async function insightsData(db: Client, repo: string | null, days = 7, se
 
   const scope = repo ? "AND (l.repo_id=? OR l.scope='global')" : "";
   const d = (await db.execute({ sql: `SELECT count(*) n, count(DISTINCT d.session) s FROM deliveries d JOIN lessons l ON l.id=d.lesson_id WHERE d.outcome='sent' AND d.ts>=? ${scope}`, args: repo ? [since, repo] : [since] })).rows[0]!;
-  const report = await reportData(db, repo);
+  const report = await reportData(db, repo, all);
   const skillsApplied = (await db.execute({ sql: "SELECT payload FROM proposals WHERE kind='skill' AND status='applied'" + (repo ? " AND repo_id=?" : ""), args: repo ? [repo] : [] })).rows.map((r) => String(JSON.parse(String(r.payload)).name));
   const skills = skillsApplied.map((name) => ({ name, uses: here.reduce((n, s) => n + s.events.filter((e) => e.k === "file" && e.tool === "skill" && e.path === name && e.ts >= since).length, 0) }));
   const waitingSug = Number((await db.execute({ sql: `SELECT count(*) n FROM lessons l WHERE l.status='proposed' ${repo ? "AND l.repo_id=?" : ""}`, args: repo ? [repo] : [] })).rows[0]?.n ?? 0);

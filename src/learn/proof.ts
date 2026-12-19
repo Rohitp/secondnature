@@ -29,6 +29,10 @@ export async function proofData(db: Client, repo: string | null, sessions: Sessi
   const report = await reportData(db, repo, sessions);
   const here = sessions.filter((s) => !s.parent && (!repo || (s.cwd && repoIdentity(s.cwd) === repo)));
   const starts = here.map(startOf).filter(Boolean);
+  return judgeLessons(db, repo, report, starts);
+}
+
+export async function judgeLessons(db: Client, repo: string | null, report: Report, starts: string[]): Promise<Proof> {
   const checkers = new Map<string, ReturnType<typeof repoChecker> | null>();
   const checker = async (r: string | null) => {
     if (!r) return null;

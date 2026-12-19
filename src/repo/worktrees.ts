@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const pending: (() => void)[] = [];
-let slots = 4;
+let slots = 8;
 
 // Share the limit across repos and simultaneous page requests. Don't refresh the index or fetch missing objects.
 async function git(cwd: string, ...args: string[]) {
@@ -49,22 +49,22 @@ async function scan(root: string): Promise<Worktree[]> {
       head: read("HEAD ")?.slice(0, 8) || "", sha: read("HEAD ") || "", bare: fields.includes("bare") };
   });
   const checkout = entries[0]!.path;
-  const remote = (await git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"))?.trim();
-  const primary = remote?.replace(/^origin\//, "");
-  const refs = new Set((await git(root, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"))?.trim().split("\n"));
+  const refsList = await git(root, "for-each-ref", "--format=%(refname) %(symref)", "refs/heads", "refs/remotes/origin");
+  const primary = refsList?.match(/^refs\/remotes\/origin\/HEAD refs\/remotes\/origin\/(.+)$/m)?.[1];
+  const refs = new Set(refsList?.split("\n").map(line => line.split(" ")[0]));
   const ref = [primary, "main", "master", entries[0]!.branch].filter(Boolean)
     .flatMap(b => ["refs/heads/" + b, "refs/remotes/origin/" + b]).find(r => refs.has(r));
   const base = ref?.replace(/^refs\/(heads|remotes)\//, "") ?? null;
   return Promise.all(entries.filter(e => !e.bare && e.head && existsSync(e.path)).map(async ({path, main, branch, head, sha}) => {
     const read = (...args: string[]) => git(path, ...args);
-    const [status, counts, ancestor] = await Promise.all([
+    const same = ref === "refs/heads/" + branch;
+    const [status, counts, diff] = await Promise.all([
       read("status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=dirty"),
       // Count HEAD-only and default-only commits in a single history walk.
-      ref && read("rev-list", "--left-right", "--count", "HEAD..." + ref, "--"),
-      ref && read("merge-base", ref, "HEAD"),
+      same ? "0 0" : ref && read("rev-list", "--left-right", "--count", "HEAD..." + ref, "--"),
+      same ? "" : ref && read("diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", ref + "...HEAD", "--"),
     ]);
     const [ahead, behind] = counts?.trim().split(/\s+/).map(Number) ?? [];
-    const diff = ancestor && await read("diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", ancestor.trim() + "..HEAD", "--");
     return { path, main, branch, head, sha, checkout, base, ahead: ahead ?? null, behind: behind ?? null,
       committed: diff == null ? null : diff.split("\0").filter(Boolean),
       uncommitted: status == null ? null : statusFiles(status) };
@@ -85,16 +85,20 @@ export function removeCommand(path: string) {
   return "git worktree remove " + (/^[\w./-]+$/.test(path) ? path : "'" + path.replaceAll("'", "'\\''") + "'");
 }
 
-// Commits never change, so what one commit changed since it split from another is kept for the life of the process.
-const since = new Map<string, Promise<string[] | null>>();
-/** Files `sha` changed since it split from `other`: not the history they share, such as the work branch both started from. */
-export function changedSince(path: string, sha: string, other: string): Promise<string[] | null> {
-  const key = sha + " " + other;
-  if (!since.has(key)) since.set(key, (async () => {
-    const base = (await git(path, "merge-base", sha, other))?.trim();
-    if (!base) return null;
-    const diff = await git(path, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", base + ".." + sha, "--");
-    return diff == null ? null : diff.split("\0").filter(Boolean);
-  })());
-  return since.get(key)!;
+// Pairs often split at the same commit. Share both the split point and each
+// side's file list. Failed reads can be retried when a checkout is available.
+const ancestors = new Map<string, Promise<string | null>>();
+const files = new Map<string, Promise<string[] | null>>();
+export async function changedSince(path: string, sha: string, other: string): Promise<string[] | null> {
+  const pair = [sha, other].sort().join(" ");
+  if (!ancestors.has(pair)) ancestors.set(pair, git(path, "merge-base", sha, other));
+  const base = (await ancestors.get(pair))?.trim();
+  if (!base) { ancestors.delete(pair); return null; }
+  if (base === sha) return [];
+  const key = base + " " + sha;
+  if (!files.has(key)) files.set(key, git(path, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", base + ".." + sha, "--")
+    .then(diff => diff == null ? null : diff.split("\0").filter(Boolean)));
+  const result = await files.get(key)!;
+  if (!result) files.delete(key);
+  return result;
 }

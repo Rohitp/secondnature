@@ -26,22 +26,22 @@ export async function clashes(trees: Tree[]) {
   // Only live worktrees: an agent worked there in the last day. Ones left behind show as leftovers instead.
   const live = trees.filter(t => t.agent);
   // The default branch moving on isn't a clash: that's "behind main". Only its uncommitted changes count.
-  const own = (t: Tree, other: Tree) => t.branch && t.branch === t.base ? Promise.resolve([] as string[])
+  const own = (t: Tree, other: Tree) => (t.branch && t.branch === t.base) || (t.sha && t.sha === other.sha) ? Promise.resolve([] as string[])
     : t.sha && other.sha ? changedSince(t.path, t.sha, other.sha) : Promise.resolve(null);
-  const result: (ReturnType<typeof warning> & { count: number })[] = [];
-  for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
-    if (a.repo !== b.repo) continue;
+  // Submit independent comparisons together. The Git queue caps the process count.
+  const pairs = live.flatMap((a, i) => live.slice(i + 1).filter(b => a.repo === b.repo).map(b => ({ a, b })));
+  const result = await Promise.all(pairs.map(async ({ a, b }) => {
     // Compare each side from where the two split, so history both share (the work branch they started from) isn't a clash.
     const [ac, bc] = await Promise.all([own(a, b), own(b, a)]);
     const aDirty = new Set(a.uncommitted), bDirty = new Set(b.uncommitted);
     const aFiles = new Set([...aDirty, ...(ac ?? a.committed ?? [])]);
     const common = [...new Set([...bDirty, ...(bc ?? b.committed ?? [])])].filter(f => aFiles.has(f)).sort();
-    if (!common.length) continue;
+    if (!common.length) return null;
     // One decision covers the pair even when they share many files.
     const file = common[0]!;
-    result.push({ ...warning({ tree: a, dirty: aDirty.has(file) }, { tree: b, dirty: bDirty.has(file) }, file), count: common.length });
-  }
-  return result;
+    return { ...warning({ tree: a, dirty: aDirty.has(file) }, { tree: b, dirty: bDirty.has(file) }, file), count: common.length };
+  }));
+  return result.filter(c => c !== null);
 }
 
 async function forRepo(db: Client, repo: string): Promise<Tree[]> {
