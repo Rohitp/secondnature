@@ -92,7 +92,7 @@ async function planView(db: Client, repo: string, branch: string | null, detail:
 
 export const routes: Record<string, Handler> = {
   ...recordRoutes,
-  "GET /api/board": async (db, q) => (await import("./board.js")).board(db, q.get("repo") || null),
+  "GET /api/board": async (db, q) => (await import("./board.js")).board(db, q.get("repo") || null, Number(q.get("to"))),
   "GET /api/run": async (db, q) => (await import("./run.js")).runPage(db, q.get("id") || "", q.get("repo") || null),
   "POST /api/answers": async (db, _q, body) => (await import("../store/board.js")).answer(db, body),
   "GET /api/branches": async (db, q) => (await import("./branches.js")).branches(db, q.get("repo") || null),

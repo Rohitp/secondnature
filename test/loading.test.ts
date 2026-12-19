@@ -188,3 +188,34 @@ it("keeps a draft when a late clash check arrives",async () => {
   expect(field.value).toBe("Wait for me");
   expect(b.main.textContent).not.toContain("Still loading");
 });
+
+it("shares the accessible timeline across views and uses the Alert hare only for the question",async () => {
+  const now = Date.now(), from = now-10800000;
+  const a = {name:"testing",repo:"shop",doing:"Ship?",state:"waiting",at:new Date(now).toISOString(),question:0};
+  const marks = [{kind:"decision",at:from+1000,text:"the testing agent chose <staging>"},
+    {kind:"waiting",at:now,text:"the testing agent asks — Ship?",question:0}];
+  const timeline = {now,from,to:now,rows:[{start:from-3000,end:now,startsBefore:true,name:"testing",depth:0,marks}]};
+  const b = browser("agents",{board:{agents:[a],waiting:[a],tasks:[],last:[],asks:[],timeline,done:{count:1,items:[{title:"Built",at:now,who:"the builder agent"}]}}});
+  await b.load();
+  expect(b.main.querySelectorAll('.sn-time [data-pose="alert"]')).toHaveLength(1);
+  expect(b.main.querySelector('.sn-event--waiting')?.dataset.action).toBe("above");
+  expect(b.main.querySelector('.sn-seg.cut-left')).toBeTruthy();
+  const mark = b.main.querySelector("button.sn-event--decision")!;
+  b.document.onfocusin({target:mark});
+  expect(b.main.querySelector(".sn-readout")?.textContent).toContain("The testing agent chose <staging>");
+  await b.act("view","task");
+  expect(b.main.querySelectorAll(".sn-time button.sn-event")).toHaveLength(2);
+  expect(b.main.textContent).toContain("Done today · 1 item");
+  await b.act("earlier");
+  expect(b.fetch.mock.calls.at(-1)?.[0]).toContain("to="+from);
+});
+
+it("starts the clash check after the board arrives",async () => {
+  let finish!: (r:unknown) => void;
+  const b = browser("agents",{board:new Promise(resolve => finish = resolve)});
+  const done = b.load();
+  expect(b.fetch.mock.calls.some(([url]) => url.includes("worktrees"))).toBe(false);
+  finish({agents:[],waiting:[],tasks:[],last:[],asks:[]});
+  await done;
+  expect(b.fetch.mock.calls.some(([url]) => url.includes("clashes=1"))).toBe(true);
+});

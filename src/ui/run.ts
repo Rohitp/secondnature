@@ -7,6 +7,7 @@ import { readAntigravity } from "../logs/antigravity.js";
 import type { LogEvent } from "../logs/types.js";
 import type { Run, RunSession } from "../workflow/runs.js";
 import { roleEffects } from "../workflow/effect.js";
+import { activity, timeline as agentTimeline } from "./timeline.js";
 import { plain, presence, questions, roleName } from "./board.js";
 
 type Step = { at: string; session: string; text: string; until?: string; times?: number; failed?: number };
@@ -112,7 +113,7 @@ export async function runPage(db: Client, id: string, repo: string | null) {
   const ids = JSON.stringify([...roles.keys()]);
   const branch = r.sessions.find(s => !s.parent_session && s.branch)?.branch || r.sessions[0]?.branch;
   const agents = await presence(db, r.repo_id, [r]);
-  const current = agents.filter(a => a.run === id && a.state !== "done" && (!a.at || time(a.at) >= time(r.started_at)));
+  const current = agents.filter(a => a.run === id && !["done","quiet"].includes(a.state) && (!a.at || time(a.at) >= time(r.started_at)));
   const going = !!current.length && !(await db.execute({
     sql: `SELECT 1 FROM runs r,json_each(r.data,'$.sessions') s WHERE r.repo_id=? AND r.started_at>?
           AND json_extract(s.value,'$.id') IN (SELECT value FROM json_each(?)) LIMIT 1`,
@@ -166,7 +167,9 @@ export async function runPage(db: Client, id: string, repo: string | null) {
     back:h.kind === "review_rejected", from:runAgent(r, h.from_role), to:runAgent(r, h.to_role), at:h.at,
     reason:plain(h.note || h.evidence || "The agent left no reason."),
   }));
-  return { repo:r.repo_id, branch:branch && plain(branch), start:r.started_at, end, going, tokensIn:r.tokens_in ?? 0, tokensOut:r.tokens_out ?? 0,
+  const from = time(r.started_at), to = time(end);
+  const chart = agentTimeline([r],going ? current : [],await activity(db,r.repo_id,from,to),from,to,going ? to : Date.now(),true);
+  return { timeline:chart, repo:r.repo_id, branch:branch && plain(branch), start:r.started_at, end, going, tokensIn:r.tokens_in ?? 0, tokensOut:r.tokens_out ?? 0,
     cost:r.cost_usd, unpriced:r.cost_unpriced, agents:r.sessions.length, subs:r.sessions.filter(s => s.parent_session).length,
     lanes:[...lanes.values()], problems, told, records, asks:await questions(db,r.repo_id,roles,r.started_at,end) };
 }
