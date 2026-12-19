@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cursorRules } from "../src/deliver/cursor.js";
 import { deliver } from "../src/deliver/hook.js";
@@ -18,12 +20,27 @@ const rule = { repo, text: "Run browser checks inside the container.", quote: "B
 const add = (fields = {}, name = "add_lesson") => callTool(db, name, { ...rule, ...fields }, embed);
 const added = () => uncheckedLessons(db, repo);
 const edit = "Run browser checks inside the container before merging.";
+const saved = { session: process.env.CLAUDE_CODE_SESSION_ID, thread: process.env.CODEX_THREAD_ID, logs: process.env.MUNINN_LOG_ROOT };
+/** The calling session's own log, holding what the engineer typed. */
+function transcript(...typed: string[]) {
+  const dir = join(process.env.MUNINN_LOG_ROOT!, "claude", "projects", "-shop");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "s1.jsonl"), typed.map((t) => JSON.stringify({ type: "user", cwd: "/shop", timestamp: "2026-12-19T10:00:00Z", message: { role: "user", content: t } })).join("\n") + "\n");
+}
 beforeEach(async () => {
   useHome();
+  process.env.MUNINN_LOG_ROOT = tmp();
+  process.env.CLAUDE_CODE_SESSION_ID = "s1";
+  delete process.env.CODEX_THREAD_ID;
+  transcript("Hi there", `Yes: ${rule.quote.toLowerCase()} Thanks.`);
   db = await openDb();
   await ensureRepo(db, repo, "/shop");
 });
-afterEach(() => db.close());
+afterEach(() => {
+  db.close();
+  for (const [k, v] of [["CLAUDE_CODE_SESSION_ID", saved.session], ["CODEX_THREAD_ID", saved.thread], ["MUNINN_LOG_ROOT", saved.logs]] as const)
+    if (v === undefined) delete process.env[k]; else process.env[k] = v;
+});
 
 describe("agent lessons", () => {
   it.each([
@@ -34,6 +51,13 @@ describe("agent lessons", () => {
     expect(await add({ ...fields, checked_at: "now", status: "live" })).toContain(reason);
     expect(await listLessons(db)).toMatchObject([{ status: "proposed", added_by: "agent", checked_at: null, always_on: 0 }]);
     expect((await db.execute("SELECT * FROM triggers")).rows).toHaveLength(0);
+  });
+  it("waits when the quote isn't among what the engineer typed in the calling session", async () => {
+    transcript("Something else entirely");
+    expect(await add()).toContain("couldn't find the engineer's words");
+    delete process.env.CLAUDE_CODE_SESSION_ID;
+    expect(await add({ text: "Prefer snake case for database fields." })).toContain("couldn't find the engineer's words");
+    expect(await added()).toHaveLength(0);
   });
   it("makes a quoted keyword rule live with evidence, and the alias uses the same tiers", async () => {
     expect(await add({}, "suggest_lesson")).toContain("engineer will check");
@@ -148,6 +172,9 @@ describe("records and prompts", () => {
     expect(start).toContain("All branches");
     expect(start!.indexOf(rule.quote)).toBeLessThan(start!.indexOf("All branches"));
     expect(start).not.toMatch(/Old answer|Earlier correction|Builder only|Another branch|Open question/);
+    const sub = await deliver(db, "claude-code", { cwd, session_id: "sub", hook_event_name: "SubagentStart", agent_type: "builder" });
+    expect(sub).toContain("Builder only");
+    expect(sub).not.toContain(rule.quote);
     const plan = await callTool(db, "get_plan", { repo, branch: "topic" }, embed);
     expect(plan).toContain("Decisions on this branch");
     expect(plan).toContain("Earlier correction");

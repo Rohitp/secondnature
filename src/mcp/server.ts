@@ -275,7 +275,8 @@ export async function callTool(db: Client, name: string, a: Args, embed: () => P
   if (name === "add_lesson" || name === "suggest_lesson") {
     const args = name === "suggest_lesson" ? { who: tool, why: "Suggested by an agent.", when: "searched", ...a,
       scope: a.everywhere === true ? "everywhere" : a.scope ?? "repo" } : a;
-    const result = await addLesson(db, repo, args, embed, tool, session);
+    const { quoteTyped } = await import("../store/quote-check.js");
+    const result = await addLesson(db, repo, args, embed, tool, session, (q) => quoteTyped(session, q) === true);
     found.push({ kind: "lesson", id: result.id });
     return `${result.message} [${result.id.slice(0, 8)}]`;
   }

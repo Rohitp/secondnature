@@ -4,7 +4,7 @@ import { z } from "zod";
 import { suggestKeyword } from "../commands/review.js";
 import { normalizeLesson } from "../learn/pipeline.js";
 import { cosine, type Embed } from "../embed/model.js";
-import { addEvidence, BLOCKED, CLOSE, createLesson, decide, getLesson, listLessons, proposeEdit, reword, type Quote } from "./lessons.js";
+import { addEvidence, CLOSE, createLesson, decide, getLesson, listLessons, proposeEdit, reword, type Quote } from "./lessons.js";
 
 const words = z.string().trim().min(1);
 const input = z.object({
@@ -36,13 +36,15 @@ async function logApplied(tx: Transaction, id: string, text: string, by: string,
     VALUES (?,?,?,?,?,?,'applied',?,?,?)`, args: [randomUUID(), id, text, by, why ?? null, JSON.stringify(quotes), now, now, now] });
 }
 
-export async function addLesson(db: Client, repo: string | null, args: unknown, embed: () => Promise<Embed | null>, tool: string, session: string | null) {
+/** `quoteSeen`: the quote was found among what the engineer typed in the calling session. Without it the lesson waits. */
+export async function addLesson(db: Client, repo: string | null, args: unknown, embed: () => Promise<Embed | null>, tool: string, session: string | null, quoteSeen: (quote: string) => boolean = () => false) {
   const a = input.parse(args);
   const global = a.scope === "everywhere";
   if (!repo && !global) throw new Error("Say which repo the lesson is for.");
   const keywords = a.when === "keyword" ? [...new Set(a.keywords?.length ? a.keywords : [suggestKeyword(a.text)].filter(Boolean))] : [];
   const quotes = a.quote ? [{ quote: a.quote, ts: new Date().toISOString(), tool, session: session ?? randomUUID() }] : [];
   const by = "agent:" + a.who;
+  const seen = !!a.quote && quoteSeen(a.quote);
   const where = "(repo_id IS ? OR scope='global') AND status!='fact'";
   // Compute missing vectors outside the write lock. Re-read candidates under lock so concurrent agents share the cap.
   const model = await embed();
@@ -56,11 +58,13 @@ export async function addLesson(db: Client, repo: string | null, args: unknown, 
       const score = a.text === r.text ? 1 : vector && other ? cosine(vector, other) : wordScore(a.text, String(r.text));
       return { id: String(r.id), status: r.status, checked: r.added_by !== "agent" || !!r.checked_at, score };
     }).filter(m => m.score >= CLOSE).sort((x, y) => y.score - x.score);
-    const blocked = matches.some(m => ["retired", "rejected"].includes(String(m.status)) && m.score >= BLOCKED);
+    // Any look-alike of a lesson the engineer turned down waits for them, not only a near-copy.
+    const blocked = matches.some(m => ["retired", "rejected"].includes(String(m.status)));
     // Never rewrite an unchecked rule as a way around review of a nearby engineer-kept one.
     const live = matches.find(m => m.status === "live" && m.checked) ?? matches.find(m => m.status === "live");
     const target = live && await getLesson(tx, live.id);
     const reason = !a.quote ? "there is no quote from the engineer"
+      : !seen ? "muninn couldn't find the engineer's words in this session"
       : global ? "it would apply in every repo"
       : a.when === "every_session" ? "it would be told every session"
       : a.when === "keyword" && !keywords.length ? "it needs a keyword"
