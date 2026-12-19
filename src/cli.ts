@@ -22,7 +22,7 @@ const USAGE = `muninn: lessons that carry across coding sessions
   muninn retire <id>
   muninn ask "question"         An answer from your lessons, plans and past sessions (--more: a follow-up,
                                 --matches: just the matches, as agents get them)
-  muninn links check            Rebuild links, and have your Claude check the ones muninn guessed
+  muninn links check            Rebuild links and check the ones muninn guessed
   muninn link|unlink "decision" "work"  Say a decision did (or didn't) lead to some finished work
   muninn related "what" [--all-repos]  What a decision or piece of work led to, and where it was done
   muninn recall "what" [--all-repos] [--days N] [--full]
@@ -52,6 +52,10 @@ const USAGE = `muninn: lessons that carry across coding sessions
                                 Changes muninn proposes: ask-first rules, skills, edits to CLAUDE.md
   muninn pr [--apply]           Write the "why" for this branch's pull request from your sessions
   muninn insights [--days 7] [--all-repos]  Your week with coding agents: what went well, what didn't
+  muninn key set|remove|provider <anthropic|openai|openrouter>
+                                Save a key, remove it or choose a provider
+  muninn key model <name>       Choose the model for API calls
+  muninn key test               Check the key with one short request
   muninn status                 What muninn has learned and sent, and any problems
   muninn runs [--all] [--all-repos]  Workflow runs: sessions, subagents and worktree roles that worked together
   muninn schedule [on|off]      A macOS background job that scans every few hours, for days without Claude Code
@@ -227,7 +231,7 @@ async function main() {
       if (args[0] !== "check") { console.error("Usage: muninn links check"); process.exitCode = 1; return; }
       const [{ openDb }, { scanLogs }, { buildLinks }, { confirmLinks }, { pickRunner, saveUsage }] = await Promise.all([import("./store/db.js"), import("./logs/discover.js"), import("./links/links.js"), import("./links/confirm.js"), import("./learn/writer.js")]);
       const db = await openDb(); const runner = pickRunner("background");
-      if (!runner) { console.error("This needs the claude (or codex) command, which muninn couldn't find."); process.exitCode = 1; return; }
+      if (!runner) { console.error("Choose an AI writer in Settings in muninn ui."); process.exitCode = 1; return; }
       await buildLinks(db, scanLogs().sessions);
       const total = { motivates: 0, supersedes: 0, outside: 0 };
       for (let i = 0; i < 40; i++) { const c = await confirmLinks(db, runner); total.motivates += c.motivates; total.supersedes += c.supersedes; total.outside += c.outside; if (!c.motivates && !c.supersedes && !c.outside) break; }
@@ -287,6 +291,7 @@ async function main() {
       console.log(await (await import("./ui/detach.js")).uiDetached({ open: !args.includes("--no-open") }));
       return;
     }
+    case "key": return (await import("./commands/key.js")).keyCommand(args);
     case "status": return (await import("./commands/status.js")).status();
     case "runs": {
       const [{ openDb }, { repoIdentity }, w] = await Promise.all([import("./store/db.js"), import("./repo/identity.js"), import("./workflow/runs.js")]);

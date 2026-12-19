@@ -4,6 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { OWN_RUN_MARK } from "../logs/types.js";
+import { ensureHome, home, settings } from "../config.js";
+import { callApi, callApiSync, request, SYSTEM, type Reply } from "./api.js";
+import { currentProvider, keyFor, providers, redactKeys } from "./keys.js";
 import type { Moment } from "./signals.js";
 
 /**
@@ -103,20 +106,13 @@ const PLACES = () => [join(homedir(), ".local", "bin"), join(homedir(), ".claude
 const found = new Map<string, string | null>();
 /** The command to run a client by: its name if it's on the PATH, else its full path where it's installed, else null. */
 export function findClient(name: "claude" | "codex"): string | null {
-  if (!found.has(name)) found.set(name, works(name) ? name : PLACES().map((d) => join(d, name)).find((f) => existsSync(f) && works(f)) ?? null);
-  return found.get(name)!;
+  const id = process.env.PATH + ":" + name;
+  if (!found.has(id)) found.set(id, works(name) ? name : PLACES().map((d) => join(d, name)).find((f) => existsSync(f) && works(f)) ?? null);
+  return found.get(id)!;
 }
 // Read on each call, so a PATH set after start-up (or by a test) is the one used.
 const internalEnv = () => ({ ...process.env, MUNINN_INTERNAL: "1" });
 
-import { ensureHome, home, settings } from "../config.js";
-
-/**
- * Running out of AI usage. When the engineer's Claude or Codex says its usage or credits are used up, muninn writes
- * ~/.muninn/ai-out.json and stops calling it until the time it said, or for an hour when it didn't say. AI steps
- * (writing lessons, handoffs, PR notes, run findings, Ask) wait; everything else, including telling agents their
- * lessons, keeps working. Missed handoffs are written by the next scan once it's back.
- */
 export type AiOut = { provider: string; reason: string; at: string; until: string; kind?: "usage" | "rate" | "auth" };
 const OUT_FILE = () => join(home(), "ai-out.json");
 /** What a client says when its usage, credits or quota are used up. Overloaded servers and timeouts don't count. */
@@ -124,7 +120,7 @@ export const OUT_OF_USAGE = /credit balance|usage limit|limit reached|limit (?:w
 /** What a client says when it is signed out or its login has expired. Nothing works until the engineer signs in again. */
 export const SIGNED_OUT = /oauth (?:session|token)[^.]*expired|failed to authenticate|not logged in|please (?:run )?\/?login|invalid (?:api[_ ]key|x-api-key)|authentication[_ ]error|\b401\b/i;
 export class AiUnavailable extends Error {
-  constructor(public out: AiOut) { super(aiOutWords(out)); this.name = "AiUnavailable"; }
+  constructor(public out: AiOut, public records = [out]) { super(records.map(aiOutWords).join(" ")); this.name = "AiUnavailable"; }
 }
 /** When the limit resets, from the client's words: a Unix time ("limit reached|1764000000") or a clock time ("resets 3pm"). One hour from now otherwise. */
 export function resetTime(text: string, now = new Date()): Date {
@@ -140,50 +136,117 @@ export function resetTime(text: string, now = new Date()): Date {
   }
   return new Date(now.getTime() + 60 * 60_000);
 }
-/** "Your Claude is out of usage until 15:00. …" for a person to read. */
-export function aiOutWords(o: AiOut): string {
-  const who = o.provider === "codex" ? "Codex" : "Claude";
+function when(o: AiOut) {
   const until = new Date(o.until);
-  const when = until.getTime() - Date.now() < 20 * 3600_000 ? until.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : until.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  if (o.kind === "auth") return `Your ${who} login has expired, so muninn's AI steps are paused: where-you-left-off notes, plan updates and new lessons are not being written. Run \`${o.provider === "codex" ? "codex login" : "claude auth login"}\` in a terminal to fix it.`;
-  return `Your ${who} is ${o.kind === "rate" ? "rate-limited" : "out of usage"}, so muninn's AI steps are paused until about ${when}. Everything else keeps working.`;
+  return until.getTime() - Date.now() < 20 * 3600_000 ? until.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : until.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
-/** The current pause, or null. A pause whose time has passed is cleared, so the next call tries again. */
-export function aiOut(): AiOut | null {
+export const writerName = (p: string) => p === "api" ? `your ${providers[currentProvider()]} API key` : p === "codex" ? "Codex" : "Claude";
+export const login = (p: string) => p === "api" ? "muninn key set " + currentProvider() : p === "codex" ? "codex login" : "claude auth login";
+const limit = (o: AiOut) => o.kind === "rate" ? "rate-limited" : "out of usage";
+export function aiOutWords(o: AiOut): string {
+  const who = o.provider === "api" ? writerName("api").replace(/^your/, "Your") : "Your " + writerName(o.provider);
+  if (o.kind === "auth") return `${who} ${o.provider === "api" ? "was refused" : "login has expired"}, so muninn's AI steps are paused. Run \`${login(o.provider)}\` in a terminal to fix it.`;
+  return `${who} is ${limit(o)}, so muninn's AI steps are paused until about ${when(o)}. Everything else keeps working.`;
+}
+type Records = Record<string, AiOut>;
+function records(): Records {
   try {
-    const o = JSON.parse(readFileSync(OUT_FILE(), "utf8")) as AiOut;
-    if (Date.parse(o.until) > Date.now()) return o;
-    // A sign-in problem stays on record after its retry time, so the next call that fails the same way keeps when it began.
-    if (o.kind === "auth") return null;
-    rmSync(OUT_FILE(), { force: true });
-  } catch { /* none */ }
-  return null;
+    const data = JSON.parse(readFileSync(OUT_FILE(), "utf8"));
+    return data.provider ? { [data.provider]: data } : data.writers ?? {};
+  } catch { return {}; }
 }
-export function clearAiOut() { rmSync(OUT_FILE(), { force: true }); }
-/** Records that a client is out of usage or signed out, when what it said shows that, and returns the pause; null for any other failure. */
-export function noteOut(provider: string, said: string): AiOut | null {
-  if (SIGNED_OUT.test(said)) {
-    // Signed out: try again every 30 minutes, so the pause lifts soon after the engineer signs in. It keeps its first time, so the UI can say how long it has lasted.
-    let was: AiOut | null = null; try { was = JSON.parse(readFileSync(OUT_FILE(), "utf8")); } catch { /* none */ }
-    const o: AiOut = { provider, reason: said.replace(/\s+/g, " ").trim().slice(0, 200), at: was?.kind === "auth" ? was.at : new Date().toISOString(), until: new Date(Date.now() + 30 * 60_000).toISOString(), kind: "auth" };
-    try { ensureHome(); writeFileSync(OUT_FILE(), JSON.stringify(o)); } catch { /* the error still says it */ }
-    return o;
+function store(writers: Records) {
+  if (!Object.keys(writers).length) return rmSync(OUT_FILE(), { force: true });
+  ensureHome();
+  writeFileSync(OUT_FILE(), JSON.stringify({ writers }));
+}
+export function pausedWriters(): Records {
+  const saved = records(), paused: Records = {};
+  let changed = false;
+  for (const [p, o] of Object.entries(saved)) {
+    if (Date.parse(o.until) > Date.now()) paused[p] = o;
+    else if (o.kind !== "auth") { delete saved[p]; changed = true; }
   }
-  if (!OUT_OF_USAGE.test(said)) return null;
-  // A short rate limit with no reset time is waited out for 10 minutes, a used-up allowance for an hour.
-  const brief = /rate[_ ]limit|too many requests|\b429\b/i.test(said) && !/credit|usage limit|quota|billing|payment/i.test(said);
-  const until = /\|\d{10}\b|resets?\s/i.test(said) ? resetTime(said) : new Date(Date.now() + (brief ? 10 : 60) * 60_000);
-  const o: AiOut = { provider, reason: said.replace(/\s+/g, " ").trim().slice(0, 200), at: new Date().toISOString(), until: until.toISOString(), kind: brief ? "rate" : "usage" };
-  try { ensureHome(); writeFileSync(OUT_FILE(), JSON.stringify(o)); } catch { /* the error still says it */ }
+  if (changed) store(saved);
+  return paused;
+}
+export function clearAiOut(provider?: string) {
+  if (!provider) return store({});
+  const saved = records();
+  if (saved[provider]) { delete saved[provider]; store(saved); }
+}
+export function pause(provider: string, kind: NonNullable<AiOut["kind"]>, said: string, until?: number): AiOut {
+  const saved = records(), old = saved[provider];
+  const at = kind === "auth" && old?.kind === "auth" ? old.at : new Date().toISOString();
+  const retry = until ?? Date.now() + (kind === "auth" ? 30 : kind === "rate" ? 10 : 60) * 60_000;
+  const o = { provider, kind, at, until: new Date(retry).toISOString(), reason: redactKeys(said).replace(/\s+/g, " ").trim().slice(0, 200) };
+  try { store({ ...saved, [provider]: o }); } catch { /* still report the pause */ }
   return o;
 }
+export function noteOut(provider: string, said: string): AiOut | null {
+  if (SIGNED_OUT.test(said)) return pause(provider, "auth", said);
+  if (!OUT_OF_USAGE.test(said)) return null;
+  const brief = /rate[_ ]limit|too many requests|\b429\b/i.test(said) && !/credit|usage limit|quota|billing|payment/i.test(said);
+  return pause(provider, brief ? "rate" : "usage", said, /\|\d{10}\b|resets?\s/i.test(said) ? resetTime(said).getTime() : undefined);
+}
+export const writerNames = ["claude", "codex", "api"] as const;
+type Name = typeof writerNames[number];
+function preference() {
+  const cfg = settings(), first = process.env.MUNINN_WRITER || cfg.writer;
+  if (first === "none") return [];
+  // The old single `writer` setting (or MUNINN_WRITER) goes first; the rest keep the engineer's order.
+  const rest = cfg.writers?.length ? cfg.writers : writerNames;
+  const list = first ? [first, ...rest] : rest;
+  return [...new Set(list)].filter((p): p is Name => writerNames.includes(p as Name));
+}
+function missing(p: Name) {
+  if (p !== "api") return findClient(p) ? "" : "not installed";
+  const api = currentProvider();
+  return !keyFor(api) ? "no key" : api !== "anthropic" && !settings().apiModel ? "choose a model" : "";
+}
+const available = () => preference().filter(p => !missing(p));
+export function aiOut(): AiOut | null {
+  const paused = pausedWriters();
+  if (!Object.keys(paused).length) return null;
+  const order = available();
+  return order.length && order.every(p => paused[p]) ? paused[order[0]!]! : null;
+}
+export function writerState() {
+  const list = preference(), paused = pausedWriters();
+  const rows = [...new Set([...list, ...writerNames])].map(name => {
+    const o = paused[name];
+    const state = !list.includes(name) ? "off" : missing(name) || (!o ? "working" : "paused: " +
+      (o.kind === "auth" ? name === "api" ? "key refused" : "login expired" : `${limit(o)} until about ${when(o)}`));
+    return { name, label: name === "api" ? providers[currentProvider()] + " API" : writerName(name), state };
+  });
+  const active = rows.find(r => r.state === "working");
+  if (active) active.state = "in use";
+  return rows;
+}
+export function writerNotice() {
+  const paused = pausedWriters();
+  if (!Object.keys(paused).length) return null;
+  const order = available(), active = order.find(p => !paused[p]);
+  const all = order.map(p => paused[p]).filter((o): o is AiOut => !!o);
+  const o = all[0];
+  if (!o || active === order[0]) return null;
+  const who = writerName(o.provider);
+  const problem = o.kind !== "auth" ? `${who} is ${limit(o)} until about ${when(o)}` :
+    o.provider === "api" ? `${who} was refused` : `${who}'s login has expired`;
+  const fix = (active ? [o] : all).find(x => x.kind === "auth");
+  const command = fix ? login(fix.provider) : null;
+  const words = active ? `${problem.replace(/^your /, "Your ")}, so muninn is writing with ${writerName(active)}.` +
+    (command ? ` Run \`${command}\` to switch back.` : "") : all.map(aiOutWords).join(" ");
+  return { words, command, since: o.at, blocked: !active };
+}
+export const writersWords = () => writerNotice()?.words ?? null;
 /** Turns a failed call into AiUnavailable when the client ran out of usage; otherwise keeps the client's own words in the error. */
 function failure(provider: string, code: number | null, out: string, err: string): Error {
   let said = err;
   try { const d = JSON.parse(out); if (d?.is_error || d?.result) said = `${String(d.result ?? d.subtype ?? "")} ${err}`; } catch { said = `${out.slice(-400)} ${err}`; }
   const o = noteOut(provider, said);
   if (o) return new AiUnavailable(o);
-  const words = said.replace(/\s+/g, " ").trim().slice(0, 200);
+  const words = redactKeys(said).replace(/\s+/g, " ").trim().slice(0, 200);
   return new Error(`${provider === "claude" ? "Claude" : "Codex"} failed${code !== null ? ` (exit ${code})` : ""}${words ? `: ${words}` : ""}`);
 }
 
@@ -194,8 +257,6 @@ export type Usage = { job: Job; provider: string; model: string | null; input: n
 
 // No tools, no hooks, no MCP servers, no saved session, and a short system prompt: the prompt holds
 // untrusted log text, and Claude Code's own setup would otherwise add about 60,000 tokens to every call.
-// Other providers (an OpenRouter key, a local model) can be added here as more entries.
-const SYSTEM = "You follow the instructions in the user's message exactly and reply only in the format it asks for.";
 export function command(name: string, job: Job): [string, string[]] {
   const cfg = settings();
   const model = job === "background" ? cfg.backgroundModel : cfg.judgeModel;
@@ -207,13 +268,13 @@ export function command(name: string, job: Job): [string, string[]] {
 export function readReply(name: string, job: Job, raw: string): { text: string; usage: Usage } {
   if (name !== "claude") return { text: raw, usage: { job, provider: name, model: null, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: null } };
   const d = JSON.parse(raw);
-  if (d.is_error) { const o = noteOut(name, String(d.result ?? d.subtype)); throw o ? new AiUnavailable(o) : new Error(`claude returned an error: ${String(d.result ?? d.subtype).slice(0, 200)}`); }
+  if (d.is_error) { const o = noteOut(name, String(d.result ?? d.subtype)); throw o ? new AiUnavailable(o) : new Error(`claude returned an error: ${redactKeys(String(d.result ?? d.subtype)).slice(0, 200)}`); }
   const u = d.usage ?? {};
   return { text: String(d.result ?? ""), usage: { job, provider: "claude", model: Object.keys(d.modelUsage ?? {})[0] ?? null, input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, costUsd: typeof d.total_cost_usd === "number" ? d.total_cost_usd : null } };
 }
 const runSync = (provider: string, [cmd, args]: [string, string[]], prompt: string) => {
   try { return execFileSync(cmd, args, { input: prompt, encoding: "utf8", env: internalEnv(), timeout: 180_000, maxBuffer: 1 << 24, stdio: ["pipe", "pipe", "pipe"] }); }
-  catch (e) { const x = e as { status?: number | null; stdout?: string; stderr?: string; message: string }; throw x.stdout || x.stderr ? failure(provider, x.status ?? null, String(x.stdout ?? ""), String(x.stderr ?? "")) : e; }
+  catch (e) { const x = e as { signal?: string; status?: number | null; stdout?: string; stderr?: string; message: string }; if (x.signal) throw new Error(`${provider} stopped before it could reply.`); throw x.stdout || x.stderr ? failure(provider, x.status ?? null, String(x.stdout ?? ""), String(x.stderr ?? "")) : e; }
 };
 /** The same call without blocking, for the UI server. */
 const runAsync = (provider: string, [cmd, args]: [string, string[]], prompt: string) => new Promise<string>((ok, fail) => {
@@ -222,25 +283,63 @@ const runAsync = (provider: string, [cmd, args]: [string, string[]], prompt: str
   const timer = setTimeout(() => { child.kill(); fail(new Error(`${cmd} took too long`)); }, 180_000);
   child.stdout.setEncoding("utf8"); child.stdout.on("data", (d) => { out += d; });
   child.on("error", (e) => { clearTimeout(timer); fail(e); });
-  child.on("close", (code) => { clearTimeout(timer); if (code === 0) ok(out); else fail(failure(provider, code, out, err)); });
+  child.on("close", (code, signal) => { clearTimeout(timer); if (signal) fail(new Error(`${provider} stopped before it could reply.`)); else if (code === 0) ok(out); else fail(failure(provider, code, out, err)); });
+  child.stdin.on("error", () => { /* a client can exit before reading the prompt */ });
   child.stdin.end(prompt);
 });
 
 /** Each call's usage is kept on the runner until the caller saves it with saveUsage. */
-export type Runner = { name: string; job?: Job; calls?: Usage[]; run: (prompt: string) => string; runAsync?: (prompt: string) => Promise<string> };
-/** The engineer's own Claude Code or Codex, run with no tools and no hooks. MUNINN_WRITER overrides. */
+export type Runner = { name: string; order?: Name[]; job?: Job; calls?: Usage[]; run: (prompt: string) => string; runAsync?: (prompt: string) => Promise<string> };
 export function pickRunner(job: Job = "background"): Runner | null {
-  const name = process.env.MUNINN_WRITER || settings().writer || undefined;
-  if (name === "none") return null;
-  const choice = name ?? (findClient("claude") ? "claude" : findClient("codex") ? "codex" : null);
-  if (choice !== "claude" && choice !== "codex") return null;
-  const cmd = command(choice, job);
-  cmd[0] = findClient(choice) ?? choice;
+  const order = available();
+  if (!order.length) return null;
   const calls: Usage[] = [];
-  // While the client is out of usage, calls stop at once with words a person can act on, instead of failing one by one.
-  const check = () => { const o = aiOut(); if (o && o.provider === choice) throw new AiUnavailable(o); };
-  const done = (raw: string) => { const r = readReply(choice, job, raw); calls.push(r.usage); if (existsSync(OUT_FILE())) clearAiOut(); return r.text; };
-  return { name: choice, job, calls, run: (p) => { check(); return done(runSync(choice, cmd, p)); }, runAsync: async (p) => { check(); return done(await runAsync(choice, cmd, p)); } };
+  function* choices(out: AiOut[]) {
+    const paused = pausedWriters();
+    for (const p of order) {
+      if (paused[p]) out.push(paused[p]);
+      else yield p;
+    }
+  }
+  function cmd(p: "claude" | "codex") {
+    const c = command(p, job);
+    c[0] = findClient(p) ?? p;
+    return c;
+  }
+  function done(p: Name, reply: Reply) {
+    if ("error" in reply) {
+      const { kind, message, until } = reply.error;
+      if (kind === "error") throw new Error(message);
+      throw new AiUnavailable(pause(p, kind, message, until));
+    }
+    calls.push(reply.usage);
+    clearAiOut(p);
+    return reply.text;
+  }
+  function retry(out: AiOut[], e: unknown) {
+    if (!(e instanceof AiUnavailable)) throw e;
+    out.push(e.out);
+  }
+  return {
+    order, job, calls,
+    get name() { const paused = pausedWriters(); return order.find(p => !paused[p]) ?? order[0]!; },
+    run(prompt) {
+      const out: AiOut[] = [];
+      for (const p of choices(out)) {
+        try { return done(p, p === "api" ? callApiSync(request(job, prompt)) : readReply(p, job, runSync(p, cmd(p), prompt))); }
+        catch (e) { retry(out, e); }
+      }
+      throw new AiUnavailable(out[0]!, out);
+    },
+    async runAsync(prompt) {
+      const out: AiOut[] = [];
+      for (const p of choices(out)) {
+        try { return done(p, p === "api" ? await callApi(request(job, prompt)) : readReply(p, job, await runAsync(p, cmd(p), prompt))); }
+        catch (e) { retry(out, e); }
+      }
+      throw new AiUnavailable(out[0]!, out);
+    },
+  };
 }
 /** Stores and clears the usage a runner has collected. */
 export async function saveUsage(db: { execute: (q: { sql: string; args: (string | number | null)[] }) => Promise<unknown> }, runner: Runner | null, what: string) {
@@ -248,9 +347,9 @@ export async function saveUsage(db: { execute: (q: { sql: string; args: (string 
 }
 export function pickWriter(runner = pickRunner("judge")): (Writer & { runner: Runner }) | null {
   // Out of usage: scans go on without a writer, so repeated instructions still become lessons and nothing else stops.
-  if (!runner || aiOut()?.provider === runner.name) return null;
+  if (!runner || aiOut()) return null;
   return {
-    name: runner.name, runner,
+    get name() { return runner.name; }, runner,
     write: async (moments, near, opts) => {
       const out: Written[] = [];
       for (let i = 0; i < moments.length; i += 15) {

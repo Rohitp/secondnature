@@ -34,8 +34,8 @@ export async function changes(args: string[]) {
   if (sub === "check") {
     if (!repo) throw new Error("Run this inside a git repo.");
     const runner = pickRunner("judge");
-    if (!runner) throw new Error("This needs the claude (or codex) command, which muninn couldn't find.");
-    console.log("Asking your Claude to review this repo's CLAUDE.md, AGENTS.md and skills against your sessions…");
+    if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+    console.log("Reviewing this repo's CLAUDE.md, AGENTS.md and skills against your sessions…");
     const r = await proposeInstructions(db, repo, runner);
     await saveUsage(db, runner, "instruction review");
     console.log(r.proposed ? `${r.proposed} edit(s) proposed.` : r.checked ? "Its suggestions didn't fit the files as they are, or were proposed before." : "Nothing clearly worth changing.");

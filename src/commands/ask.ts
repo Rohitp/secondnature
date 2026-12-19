@@ -147,7 +147,7 @@ async function writtenAnswer(q: string, more: boolean): Promise<boolean> {
   const db = await openDb(); const repo = repoIdentity(process.cwd());
   const key = "ask_thread:terminal";
   const thread = more ? String((await db.execute({ sql: "SELECT value FROM meta WHERE key=?", args: [key] })).rows[0]?.value ?? "") || null : null;
-  const WORDS = { search: "Searching your lessons, plans and past sessions…", write: "Writing the answer with your Claude…" } as Record<string, string>;
+  const WORDS = { search: "Searching your lessons, plans and past sessions…", write: "Writing the answer…" } as Record<string, string>;
   const live = process.stdout.isTTY;
   const stage = (s: { stage: string }) => { if (live && WORDS[s.stage]) process.stdout.write(`\r\x1b[2K${t.c.dim(WORDS[s.stage]!)}`); };
   let r;

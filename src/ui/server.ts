@@ -18,9 +18,12 @@ import { loadEmbedder, modelCached, type Embed } from "../embed/model.js";
 import { fillExplanations } from "../learn/explain.js";
 import { replay } from "../learn/replay.js";
 import { keepLine, openFlags, removeLine, restoreLine, rootOf } from "../memory/stale.js";
-import { aiOut, aiOutWords, clearAiOut, findClient, pickRunner, saveUsage } from "../learn/writer.js";
+import { writerNotice as aiState, writerState, writerNames, clearAiOut, pickRunner, saveUsage } from "../learn/writer.js";
 import { reportData } from "../commands/report.js";
 import { defaultRoute, isPreference, similar, suggestKeyword, usefulKeyword, worthSentence } from "../commands/review.js";
+import { currentProvider, keyInfo, modelName, provider } from "../learn/keys.js";
+import { anthropicModel } from "../learn/api.js";
+import { changeKey, testKey } from "../commands/key.js";
 import { home, saveSettings, settings } from "../config.js";
 import { syncCursor } from "../deliver/cursor.js";
 import { lessonFileMode, setLessonFile } from "../deliver/local-file.js";
@@ -86,15 +89,6 @@ async function planView(db: Client, repo: string, branch: string | null, detail:
   return { ...view, branches, history: await getHistory(db, repo, b), working };
 }
 
-/** Whether AI steps are paused for lack of usage: what to say, until when, and the other client the engineer could switch to. */
-function aiState() {
-  const o = aiOut();
-  if (!o) return null;
-  const writer = process.env.MUNINN_WRITER || settings().writer;
-  if (writer && writer !== o.provider) return null;
-  const other = o.provider === "claude" ? "codex" : "claude";
-  return { provider: o.provider, kind: o.kind ?? "usage", words: aiOutWords(o), reason: o.reason, since: o.at, until: o.until, other: findClient(other) ? other : null };
-}
 export const routes: Record<string, Handler> = {
   ...recordRoutes,
   "GET /api/board": async (db, q) => (await import("./board.js")).board(db, q.get("repo") || null),
@@ -350,7 +344,7 @@ export const routes: Record<string, Handler> = {
   "GET /api/ask": async (db, q) => askData(db, q.get("q") ?? "", q.get("repo") || null, { includeWaiting: true, embed: await embed().catch(() => undefined) }),
   "POST /api/answer": async (db, _q, b) => {
     const runner = pickRunner("background");
-    if (!runner) throw new Error("No Claude Code found to write an answer.");
+    if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
     try { const r = await askInThread(db, String(b.q ?? ""), b.repo || null, runner, await embed(), b.thread ? String(b.thread) : null); return { ...r.answer, sources: await withLinks(db, r.answer.sources), thread: r.thread }; }
     finally { await saveUsage(db, runner, "answer"); }
   },
@@ -496,7 +490,7 @@ export const routes: Record<string, Handler> = {
   // Your name for the sidebar: git's user.name, else your login on this Mac.
   "GET /api/settings": async (db, q) => {
     const cfg = settings(); const repo = q.get("repo") || null;
-    const { findClient } = await import("../learn/writer.js");
+    const apiProvider = currentProvider(), writerStates = writerState();
     const { ignoredRepos } = await import("../store/ignore.js");
     const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
     const c = (await db.execute({ sql: "SELECT count(*) n, sum(cost_usd) cost, count(cost_usd) priced FROM llm_calls WHERE ts>=?", args: [since] })).rows[0]!;
@@ -509,7 +503,10 @@ export const routes: Record<string, Handler> = {
       lastTold: (await db.execute({sql: "SELECT tool,max(ts) at FROM deliveries WHERE outcome='sent' AND lesson_id IS NOT NULL AND (? IS NULL OR repo=?) GROUP BY tool", args:[repo,repo]})).rows,
       dial:await getDial(db,repo), repoLessons:cfg.repoLessons,sharedLessons:cfg.sharedLessons,
       who: whoAmI(), maxPerDelivery: cfg.maxPerDelivery, tokensPerSession: cfg.tokensPerSession, handOver: cfg.handOver !== false, warnFails: cfg.warnFails !== false,
-      writer: process.env.MUNINN_WRITER || cfg.writer || "", writerFromEnv: !!process.env.MUNINN_WRITER, found: { claude: !!findClient("claude"), codex: !!findClient("codex") },
+      writer: process.env.MUNINN_WRITER || cfg.writer, found: Object.fromEntries(writerStates.filter(w => w.name !== "api").map(w => [w.name, w.state !== "not installed"])),
+      writers: cfg.writers, writerStates, writerFromEnv: !!process.env.MUNINN_WRITER,
+      apiProvider, apiModel: cfg.apiModel, key: keyInfo(apiProvider),
+      defaults: { background: anthropicModel("background"), judge: anthropicModel("judge") },
       cost: { calls: Number(c.n ?? 0), usd: c.priced ? Number(c.cost ?? 0) : null, unpriced: Number(c.n ?? 0) - Number(c.priced ?? 0) },
       kept: { exchanges, bytes }, home: home(), ignored: [...(await ignoredRepos(db))], shared,
     };
@@ -521,7 +518,18 @@ export const routes: Record<string, Handler> = {
     if (typeof b.handOver === "boolean") change.handOver = b.handOver;
     if (typeof b.warnFails === "boolean") change.warnFails = b.warnFails;
     if (b.writer === "" || b.writer === "claude" || b.writer === "codex") change.writer = b.writer;
+    if ("writers" in b) {
+      if (!Array.isArray(b.writers) || b.writers.some((n: any) => !writerNames.includes(n)) || new Set(b.writers).size !== b.writers.length)
+        throw new Error("Choose each writer at most once.");
+      change.writers = b.writers;
+      if (settings().writer !== "none") change.writer = "";
+    }
+    if ("apiProvider" in b) change.apiProvider = provider(b.apiProvider);
+    const switched = change.apiProvider && change.apiProvider !== currentProvider();
+    if (switched) change.apiModel = "";
+    if ("apiModel" in b) change.apiModel = modelName(b.apiModel);
     saveSettings(change as never);
+    if (switched) clearAiOut("api");
     return { ok: true };
   },
   // Share kept lessons with your team: .muninn/lessons.md and the same list in CLAUDE.md, AGENTS.md and the rules files.
@@ -542,7 +550,17 @@ export const routes: Record<string, Handler> = {
   "GET /api/version": async () => ({ boot: BOOT, page: pageHash() }),
   // Scans: when the last one finished, whether one is running, and "Check now".
   "GET /api/scan": async (db) => ({ ai: aiState(), running: scanRunning(), stalled: scanStalled(), needsModel: !modelCached(), lastLearn: String((await db.execute("SELECT value FROM meta WHERE key='last_learn'")).rows[0]?.value ?? "") || null }),
-  // Out of AI usage: try again now (after topping up), or switch AI steps to the other client on this machine.
+  "POST /api/key": async (_db, _q, b) => {
+    if (typeof b.key !== "string") throw new Error("Enter an API key.");
+    changeKey(provider(b.provider), b.key);
+    return { ok: true };
+  },
+  "POST /api/key-remove": async (_db, _q, b) => {
+    const p = provider(b.provider);
+    changeKey(p, null);
+    return { ok: true, key: keyInfo(p) };
+  },
+  "POST /api/key-test": async () => testKey(),
   "POST /api/ai-retry": async () => { clearAiOut(); return { ok: true }; },
   "POST /api/scan": async () => ({ started: startAutoScan({ force: true }), running: true }),
   // What a run of autonomous work shows: kept findings for runs the page lists, or one call to your Claude for a run.
@@ -551,7 +569,7 @@ export const routes: Record<string, Handler> = {
     if (b.action === "find") {
       const run = b.run as import("../commands/run-findings.js").Run;
       if (!run?.id || !Array.isArray(run.sessions) || !Array.isArray(run.handoffs)) throw new Error("That run is missing its sessions.");
-      const runner = pickRunner("judge"); if (!runner) throw new Error("Finding what a run shows needs Claude Code or Codex on this machine.");
+      const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
       try { return await m.findRunFindings(db, run, runner); } finally { await saveUsage(db, runner, "run findings"); }
     }
     // The runs the page shows: their numbers, and findings kept from an earlier look.
@@ -563,7 +581,7 @@ export const routes: Record<string, Handler> = {
   "GET /api/pr-why": async (db, q) => { const repo = q.get("repo"), branch = q.get("branch"); if (!repo || !branch) throw new Error("Pick a repo and branch first."); return (await import("../commands/pr-why.js")).savedPrWhy(db, repo, branch); },
   "POST /api/pr-why": async (db, _q, b) => {
     const repo = String(b.repo ?? ""), branch = String(b.branch ?? ""); if (!repo || !branch) throw new Error("Pick a repo and branch first.");
-    const runner = pickRunner("judge"); if (!runner) throw new Error("Writing this needs Claude Code or Codex on this machine.");
+    const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
     try { return await (await import("../commands/pr-why.js")).writePrWhy(db, repo, branch, runner); } finally { await saveUsage(db, runner, "pull request why"); }
   },
   // The last few exchanges of the session that wrote a handoff, for "Show that session".
@@ -656,7 +674,7 @@ async function serveNow(args: string[], want: number) {
       const line = (o: unknown) => res.write(JSON.stringify(o) + "\n");
       const runner = pickRunner("background");
       try {
-        if (!runner) throw new Error("No Claude Code found to write an answer.");
+        if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
         const b = JSON.parse((await readBody(req)) || "{}");
         const r = await askInThread(db, String(b.q ?? ""), b.repo || null, runner, await embed(), b.thread ? String(b.thread) : null, line);
         line({ stage: "done", ...r.answer, sources: await withLinks(db, r.answer.sources), thread: r.thread });
@@ -672,7 +690,9 @@ async function serveNow(args: string[], want: number) {
     if (!h) return send(404, { error: "Not found." });
     try {
       if (wrong) url.searchParams.set("id", decodeURIComponent(wrong[1]!));
-      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      let body;
+      try { body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {}; }
+      catch { return send(400, { error: "Couldn't read the request." }); }
       send(200, await h(db, url.searchParams, body));
     } catch (e) { send(400, { error: e instanceof Error ? e.message : String(e) }); }
   });

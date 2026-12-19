@@ -1,7 +1,8 @@
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
-import { aiOut, aiOutWords, noteOut, pickRunner, pickWriter, resetTime } from "../src/learn/writer.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { aiOut, aiOutWords, pausedWriters, writersWords, saveUsage, noteOut, pickRunner, pickWriter, resetTime } from "../src/learn/writer.js";
+import { saveSettings, home } from "../src/config.js";
 import { tmp, useHome } from "./helpers.js";
 
 /** A stand-in claude command: answers --version, then prints `reply` as its JSON result and exits with `code`. */
@@ -9,11 +10,17 @@ function standIn(reply: string, code: number) {
   const dir = tmp(), f = join(dir, "claude");
   writeFileSync(f, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 2.1.0; exit 0; fi\ncat >/dev/null\necho '${JSON.stringify({ type: "result", is_error: code !== 0, result: reply })}'\nexit ${code}\n`);
   chmodSync(f, 0o755);
-  process.env.PATH = `${dir}:${process.env.PATH}`;
-  process.env.MUNINN_WRITER = "claude";
+  vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
 }
 
-beforeEach(() => useHome());
+beforeEach(() => {
+  useHome();
+  vi.stubEnv("MUNINN_WRITER", undefined);
+  vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+  saveSettings({ writers: ["claude"] });
+  standIn("ok", 0);
+});
+afterEach(() => vi.unstubAllEnvs());
 
 describe("when the AI runs out of usage", () => {
   it("reads the reset time from what the client said, else waits an hour", () => {
@@ -74,4 +81,84 @@ describe("when the AI client's login has expired", () => {
     const text = handoffText({ id: "h", repo_id: "r", branch: "main", session: "s", tool: "claude-code", text: "Did things.", created_at: new Date().toISOString() } as never);
     expect(text).toMatch(/^muninn's AI steps are paused \(its login has expired\)/);
   });
+});
+
+function clients() {
+  const dir = tmp();
+  for (const name of ["claude", "codex"]) {
+    writeFileSync(join(dir, name), `#!/bin/sh
+[ "$1" = --version ] && exit 0
+echo ${name} >> "$MUNINN_HOME/calls"
+cat > "$MUNINN_HOME/${name}"
+${name === "claude" ? "echo 'OAuth session expired' >&2; exit 1" : "cat \"$MUNINN_HOME/codex\""}
+`, { mode: 0o755 });
+  }
+  vi.stubEnv("PATH", dir + ":" + process.env.PATH);
+  saveSettings({ writers: [] });
+}
+it("orders installed clients and a usable key, respecting old preferences and off switches", () => {
+  clients();
+  expect(pickRunner()?.order).toEqual(["claude", "codex"]);
+  vi.stubEnv("ANTHROPIC_API_KEY", "fake-secret");
+  expect(pickRunner()?.order).toEqual(["claude", "codex", "api"]);
+  saveSettings({ writer: "codex" });
+  expect(pickRunner()?.order).toEqual(["codex", "claude", "api"]);
+  vi.stubEnv("MUNINN_WRITER", "api");
+  expect(pickRunner()?.order).toEqual(["api", "claude", "codex"]);
+  // MUNINN_WRITER overrides the saved setting, as it always has.
+  saveSettings({ writer: "none" });
+  expect(pickRunner()?.order).toEqual(["api", "claude", "codex"]);
+  vi.stubEnv("MUNINN_WRITER", "");
+  expect(pickRunner()).toBeNull();
+  saveSettings({ writer: "", writers: ["codex", "claude"] });
+  vi.stubEnv("MUNINN_WRITER", "claude");
+  expect(pickRunner()?.order).toEqual(["claude", "codex"]);
+  vi.stubEnv("MUNINN_WRITER", "none");
+  expect(pickRunner()).toBeNull();
+});
+it("retries the same prompt once, bills Codex, skips Claude until retry, and lists both pauses", async () => {
+  clients();
+  const r = pickRunner()!;
+  expect(r.run("one")).toBe("one");
+  expect(readFileSync(join(home(), "claude"), "utf8")).toBe("one");
+  expect(r.name).toBe("codex");
+  expect(aiOut()).toBeNull();
+  expect(pickWriter()?.name).toBe("codex");
+  expect(writersWords()).toMatch(/Claude's login has expired.*writing with Codex.*claude auth login/);
+  const execute = vi.fn();
+  await saveUsage({ execute }, r, "test");
+  expect(execute.mock.calls[0]![0].args[3]).toBe("codex");
+  expect(await r.runAsync!("two")).toBe("two");
+  expect(readFileSync(join(home(), "calls"), "utf8")).toBe("claude\ncodex\ncodex\n");
+  noteOut("codex", "out of credits");
+  await expect(r.runAsync!("three")).rejects.toMatchObject({ name: "AiUnavailable", records: [{ provider: "claude" }, { provider: "codex" }] });
+  expect(writersWords()).toMatch(/Claude login.*Codex is out of usage/);
+  expect(pickWriter()).toBeNull();
+});
+it("reads an old pause, keeps the start of an expired login, and expires each limit separately", () => {
+  clients();
+  const o = noteOut("claude", "not logged in")!;
+  const file = join(home(), "ai-out.json");
+  writeFileSync(file, JSON.stringify(o));
+  expect(pickRunner()?.name).toBe("codex");
+  writeFileSync(file, JSON.stringify({ ...o, until: new Date(0), at: "original" }));
+  expect(pickRunner()?.name).toBe("claude");
+  expect(noteOut("claude", "not logged in")?.at).toBe("original");
+  noteOut("codex", "usage limit reached|1000000000");
+  expect(Object.keys(pausedWriters())).toEqual(["claude"]);
+  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).writers)).toEqual(["claude"]);
+});
+
+it("does not try another writer when the first crashes or returns bad JSON", async () => {
+  clients();
+  const dir = tmp();
+  const file = join(dir, "claude");
+  vi.stubEnv("PATH", dir + ":" + process.env.PATH);
+  writeFileSync(file, '#!/bin/sh\n[ "$1" = --version ] && exit 0\ncat >/dev/null\necho broken\n', { mode: 0o755 });
+  const r = pickRunner()!;
+  expect(() => r.run("hi")).toThrow(SyntaxError);
+  writeFileSync(file, '#!/bin/sh\ncat >/dev/null\necho "401" >&2\nkill -TERM $$\n');
+  await expect(r.runAsync!("hi")).rejects.toThrow(/stopped/);
+  expect(pausedWriters()).toEqual({});
+  expect(existsSync(join(home(), "calls"))).toBe(false);
 });

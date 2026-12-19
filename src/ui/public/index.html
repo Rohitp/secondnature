@@ -125,20 +125,18 @@ const post = (route, body = {}) => api(route, {}, body);
 function error(e) {
   if ($(".sn-skel")) main.innerHTML = "";
   $("#error").innerHTML =
-    `<div class="sn-line">${esc(/^(This |That |Every session|The file|A lesson|Open Codex|Choose |Pick |Run )/.test(e.message) ? e.message : "Couldn't finish that. Check that muninn is running and try again.")} ${btn("reload", "Reload the page", "quiet")}</div>`;
+    `<div class="sn-line">${esc(/^(This |That |Every session|Enter |The file|A lesson|Open Codex|Choose |Pick |Run )/.test(e.message) ? e.message : "Couldn't finish that. Check that muninn is running and try again.")} ${btn("reload", "Reload the page", "quiet")}</div>`;
 }
 const reviewCount = () => queue.length + data.added.length;
 const waiting = () => data.board?.waiting || data.working.filter((w) => w.state === "waiting" && w.from === "note");
-const writer = () =>
-  data.settings.writer || (data.settings.found.claude ? "claude" : data.settings.found.codex ? "codex" : "");
 function shell() {
   const oldCount = $('a[href="#review"] .sn-flag')?.textContent;
   const { settings: s, scan, tools: states } = data,
     a = scan.ai,
     wait = waiting().length;
   const broken = states.find((t) => t.missing || t.state === "Needs repair");
-  const flag = a
-    ? cap(a.provider) + (a.kind === "auth" ? " signed out" : " paused")
+  const flag = a?.blocked
+    ? "Writing paused"
     : scan.stalled
       ? "Reading stopped"
       : broken
@@ -163,18 +161,16 @@ function shell() {
 }
 function notice(a, stalled) {
   if (!a) return "";
-  const auth = a.kind === "auth",
-    who = stalled ? "muninn" : cap(a.provider),
-    cmd = stalled ? "muninn learn" : a.provider === "codex" ? "codex login" : "claude auth login";
-  const title = stalled
-    ? `muninn hasn't read your sessions since ${date(a.since, true)}.`
-    : `${esc(who)} ${auth ? "signed out" : "paused"} on ${date(a.since, true)}.`;
+  const cmd = stalled ? "muninn learn" : a.command;
+  const copy = cmd ? btn("copy", "Copy the command", "outline", cmd) : "";
+  if (!stalled && !a.blocked) return `<div class="sn-line sn-fallback">${esc(a.words).replace(/`([^`]+)`/g, "<code>$1</code>")} ${copy} ${btn("retry", "Try again now", "quiet")}</div>`;
+  const title = stalled ? `muninn hasn't read your sessions since ${date(a.since, true)}.` : "All AI writers are paused.";
   const full = ["home", "connections"].includes(page);
   const line = `<div class="sn-line ${full ? "compact" : ""}"><b>${title}</b> ${page === "connections" ? btn("fix", "Fix it", "quiet", stalled ? "scan" : "ai") : link("connections", "Fix it")}</div>`;
   if (!full) return line;
   return (
     line +
-    `<section id="${stalled ? "scan" : "ai"}" class="sn-notice"><div class="sn-notice__text"><b>${title}</b><br>${stalled ? count(a.changed, "session") + " changed. Run <code>" + cmd + "</code> to catch up." : auth ? `muninn can't write lessons or summaries. Run <code>${cmd}</code> to sign in again.` : esc(a.words)}<details><summary>What else still works</summary><div>Agents still get the lessons you kept. You can search what muninn has read.</div></details></div><div class="sn-notice__acts">${auth || stalled ? btn("copy", "Copy the command", "outline", cmd) : ""}${stalled ? btn("scan", "Read sessions now") : a.other && !data.settings.writerFromEnv ? btn("writer", "Let " + esc(cap(a.other)) + " write the notes", "outline", a.other) : btn("retry", "Try again now")}</div></section>`
+    `<section id="${stalled ? "scan" : "ai"}" class="sn-notice"><div class="sn-notice__text"><b>${title}</b><br>${stalled ? count(a.changed, "session") + " changed. Run <code>" + cmd + "</code> to catch up." : esc(a.words).replace(/`([^`]+)`/g, "<code>$1</code>")}<details><summary>What else still works</summary><div>Agents still get the lessons you kept. You can search what muninn has read.</div></details></div><div class="sn-notice__acts">${copy}${stalled ? btn("scan", "Read sessions now") : btn("retry", "Try again now")}</div></section>`
   );
 }
 function summary() {
@@ -660,19 +656,15 @@ function lesson() {
   );
 }
 function connections() {
-  const s = data.settings,
-    a = data.scan.ai;
+  const s = data.settings;
   return (
     head("Connections", "How each tool gets your lessons, and whether that is working.") +
     sec(
       "Who writes muninn's notes and lessons",
       '<div class="sn-writer">' +
-        join(["claude", "codex"], (p) => {
-          const u = s.usage.find((x) => x.provider === p),
-            active = p === writer(),
-            found = s.found[p],
-            paused = a?.provider === p;
-          return `<div>${mark(p === "claude" ? "claude-code" : "codex", cap(p))} · <b>${paused ? tag(a.kind === "auth" ? "Signed out" : "Paused", "failed") : !found ? "Not found" : active ? "Writes now" : "Available"}</b><p>${u ? `This month, ${count(u.calls, "call")}. ${u.priced ? "About $" + u.cost.toFixed(2) + " at API prices" + (u.priced < u.calls ? " for " + count(u.priced, "priced call") : "") + "." : "Can't tell the cost yet. The tool didn't report a price."}` : "No calls recorded this month."}</p>${found && !active && !s.writerFromEnv ? btn("writer", "Switch writing to " + cap(p), "", p) : s.writerFromEnv && active ? "Chosen in the terminal." : ""}</div>`;
+        join(s.writerStates, ({ name, label, state }) => {
+          const u = s.usage.find(x => x.provider === (name === "api" ? "api:" + s.apiProvider : name));
+          return `<div>${esc(label)} · <b>${esc(state)}</b><p>${u ? `This month, ${count(u.calls, "call")}. ${u.priced ? "About $" + u.cost.toFixed(2) + " at API prices" + (u.priced < u.calls ? " for " + count(u.priced, "priced call") : "") + "." : "Can't tell the cost yet. The tool didn't report a price."}` : "No calls recorded this month."}</p></div>`;
         }) +
         "</div>",
       "Summaries, suggestions and answers in Ask",
@@ -711,11 +703,26 @@ function connections() {
 }
 const setting = (name, help, control = "") =>
   `<div class="th-setting"><div class="th-setting__name">${name}</div><div><div class="th-setting__help">${help}</div>${control}</div></div>`;
+function writerSettings(s) {
+  const key = s.key;
+  return join(s.writerStates, ({ label, state }, i) =>
+    setting(esc(label), esc(state), s.writerFromEnv ? "Order set in the terminal." :
+      (i ? btn("move-up", "Move up", "quiet", i) : "") +
+      (i < s.writerStates.length - 1 ? btn("move-down", "Move down", "quiet", i) : ""))) +
+    '<p>With an API key, muninn sends excerpts of your session logs (with secrets it can spot removed) to that provider to write lessons and summaries. The provider bills you per use.</p>' +
+    setting("API provider", "Changing providers clears the model choice.",
+      `<select aria-label="API provider" data-control="apiProvider">${options({ anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter" }, s.apiProvider)}</select>`) +
+    setting("Model", s.apiProvider === "anthropic" ? `Leave blank for ${esc(s.defaults.background)} for summaries and ${esc(s.defaults.judge)} for lessons.` : "Choose a model before using this provider.",
+      `<input aria-label="Model" id="api-model" maxlength="100" value="${esc(s.apiModel)}"> ${btn("model-save", "Save model")}`) +
+    setting("API key", key.set ? `••••${esc(key.last4)} · ${key.from === "env" ? "From the environment. This takes priority over a saved key." : "Saved on this Mac."}` : "No key saved.",
+      `<input type="password" autocomplete="new-password" id="api-key" aria-label="API key" placeholder="Paste a key"> ${btn("key-set", "Set")} ${btn("key-remove", "Remove saved key")} ${btn("key-test", "Test")}<p role="status" id="key-result"></p>`);
+}
 function settings() {
   const s = data.settings;
   const segment = (key, vals) =>
     `<div class="th-seg">${join(vals, (n) => `<button data-action="${key}" data-value="${n}" aria-pressed="${s[key] === n}">${n}</button>`)}</div>`;
   const groups = {
+    writers: "AI writer",
     budget: "Lessons",
     repos: "Repos muninn reads",
     privacy: "Privacy",
@@ -727,7 +734,7 @@ function settings() {
       Object.entries(groups),
       ([k, v]) =>
         `<section id="${k}"><h2 class="th-h2">${v}</h2>${
-          k === "budget"
+          k === "writers" ? writerSettings(s) : k === "budget"
             ? setting(
                 "Per repo",
                 "Places for lessons told " + word("always") + ".",
@@ -759,7 +766,7 @@ function settings() {
                   ) +
                   setting(
                     "Writing notes",
-                    "Your chosen tool receives session excerpts to write notes, lessons and answers.",
+                    "The first available writer receives session excerpts to write notes, lessons and answers.",
                   )
                 : setting(
                     repo ? short(repo) : "All repos",
@@ -1241,7 +1248,28 @@ async function act(k, v, el) {
       return;
     }
   }
-  if (k === "writer") await post("settings", { writer: v });
+  if (k === "move-up" || k === "move-down") {
+    const writers = data.settings.writerStates.map(w => w.name);
+    const i = Number(v), j = i + (k === "move-up" ? -1 : 1);
+    [writers[i], writers[j]] = [writers[j], writers[i]];
+    await post("settings", { writers });
+  }
+  if (k === "model-save") await post("settings", { apiModel: $("#api-model").value });
+  if (k === "key-set") {
+    const input = $("#api-key"), key = input.value;
+    input.value = "";
+    await post("key", { provider: data.settings.apiProvider, key });
+  }
+  if (k === "key-remove") await post("key-remove", { provider: data.settings.apiProvider });
+  if (k === "key-test") {
+    $("#key-result").textContent = "Checking the key…";
+    const result = await post("key-test");
+    await load();
+    const shown = $("#key-result");
+    // The page redraws after the test, so bring the result back into view.
+    if (shown) { shown.textContent = result.words; shown.scrollIntoView({ block: "center" }); }
+    return;
+  }
   if (k === "retry") await post("ai-retry");
   if (k === "scan") await post("scan");
   if (k === "codex") await post("codex-hooks");
@@ -1282,6 +1310,7 @@ document.onclick = (e) => {
 document.onchange = (e) => {
   const k = e.target.dataset.control,
     v = e.target.value;
+  if (k === "apiProvider") return perform(async () => { await post("settings", { apiProvider: v }); await load(); });
   if (k === "theme") {
     localStorage.theme = theme = v;
     paint();

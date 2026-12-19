@@ -43,7 +43,7 @@ describe("muninn status", () => {
     const out = lines.join("\n").split("\n");
     delete process.env.MUNINN_WRITER;
     expect(out).toContain("! Claude Code     not connected");
-    expect(out.some((l) => l.startsWith("! Your Claude     couldn't find the claude command"))).toBe(true);
+    expect(out.some((l) => /AI writer +turned off/.test(l))).toBe(true);
     expect(out.at(-1)).toMatch(/^\d+ things need you\. Next: muninn setup$/);
   });
 });

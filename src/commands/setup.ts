@@ -103,7 +103,7 @@ export async function setup(args: string[]) {
   console.log(`\n${c.bold("What this does")}
 ${c.cmd("  Reads      ")}the session logs above, on this Mac. Never your code,
              unless a session quoted it.
-${c.cmd("  Sends      ")}redacted excerpts to your own Claude, to write each lesson.
+${c.cmd("  Sends      ")}redacted excerpts to the first available AI writer for each lesson.
 ${modelCached() ? "" : `${c.cmd("  Downloads  ")}a 33 MB model, once, to compare text on this Mac.\n`}${c.cmd("  Changes    ")}adds hooks and rules files so agents can be told.
              Undo all of it with ${c.cmd("muninn uninstall")}.
 `);
@@ -139,10 +139,9 @@ ${modelCached() ? "" : `${c.cmd("  Downloads  ")}a 33 MB model, once, to compare
   console.log(`\n${c.bold("3  Read your sessions")}`);
   for (const t of on.filter((x) => x.sessions)) console.log(`   ${pad(t.name, 14)}${c.dim(plural(t.sessions, t.id === "cursor" ? "chat" : "session"))}`);
   const noClient = !pickRunner("judge");
-  if (noClient) console.log(`${c.warn("   ! Couldn't find the claude command.")}
-     Without it, only things you said word for word more than once
-     can become lessons. To fix it: install Claude Code, check that
-     ${c.cmd("claude --version")} works, then run ${c.cmd("muninn learn")}.`);
+  if (noClient) console.log(`${c.warn("   ! No AI writer is available.")}
+     Only repeated instructions can become lessons. Choose a writer
+     in Settings in ${c.cmd("muninn ui")}, then run ${c.cmd("muninn learn")}.`);
   const { openDb } = await import("../store/db.js");
   const db = await openDb();
   const before = new Date(started).toISOString();
@@ -152,7 +151,7 @@ ${modelCached() ? "" : `${c.cmd("  Downloads  ")}a 33 MB model, once, to compare
   if (live) {
     const spin = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]; let i = 0;
     process.stdout.write(c.dim("   This takes a few minutes. Close this window if you like; secondnature reads them again on its own later.\n"));
-    tick = setInterval(() => { void count().then((n) => process.stdout.write(`\r\x1b[2K   ${c.cmd(spin[i++ % spin.length]!)} ${noClient ? "Reading" : "Writing lessons with your Claude:"} ${c.bold(noClient ? "…" : `${n} so far`)}`)); }, 250);
+    tick = setInterval(() => { void count().then((n) => process.stdout.write(`\r\x1b[2K   ${c.cmd(spin[i++ % spin.length]!)} ${noClient ? "Reading" : "Writing lessons"} ${c.bold(noClient ? "…" : `${n} so far`)}`)); }, 250);
   }
   try { await quietly(() => learn({ allRepos: true, noReview: true })); }
   finally { if (tick) { clearInterval(tick); process.stdout.write("\r\x1b[2K"); } }
