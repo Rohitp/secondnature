@@ -15,6 +15,7 @@ export const claudeSettingsFile = () => files["claude-code"]();
 const NAMES: Record<Client, string> = { "claude-code": "Claude Code", codex: "Codex" };
 const cli = () => { const p = join(dirname(fileURLToPath(import.meta.url)), "..", "cli.js"); return existsSync(p) ? realpathSync(p) : p; };
 const hookCommand = (client: Client) => `"${realpathSync(process.execPath)}" "${cli()}" hook --client ${client}`;
+const wrongCodexClient = (command: string) => /hook --client claude-code(?=\s|$)/.test(command);
 const isOurs = (h: any) => typeof h?.command === "string" && h.command.includes("hook --client") && h.command.includes("cli.js");
 
 /** Event and matcher per client. Codex has no failure event, so muninn checks each Bash result itself. */
@@ -42,11 +43,18 @@ export function installFor(client: Client, events = Object.keys(EVENTS[client]))
   const file = files[client]();
   const cfg = read(file);
   cfg.hooks ??= {};
-  const added: string[] = []; const widened: string[] = [];
+  const added: string[] = []; const widened: string[] = []; const repaired: string[] = [];
   for (const ev of events) {
     if (!(ev in EVENTS[client])) continue;
     const list: any[] = (cfg.hooks[ev] ??= []);
     const matcher = EVENTS[client][ev];
+    if (client === "codex") {
+      const wrong = list.flatMap((g) => (g.hooks ?? []).filter((h: any) => isOurs(h) && wrongCodexClient(h.command)));
+      if (wrong.length) {
+        for (const hook of wrong) hook.command = hook.command.replace(/hook --client claude-code(?=\s|$)/, "hook --client codex");
+        repaired.push(ev);
+      }
+    }
     const mine = list.find((g) => g.hooks?.some(isOurs));
     if (mine) {
       // Installed by an older muninn with a narrower matcher: widen it, if the group holds only muninn's hook.
@@ -58,14 +66,14 @@ export function installFor(client: Client, events = Object.keys(EVENTS[client]))
     list.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: hookCommand(client), timeout }] });
     added.push(ev);
   }
-  if (!added.length && !widened.length) return [];
+  if (!added.length && !widened.length && !repaired.length) return [];
   const had = existsSync(file);
   if (had) copyFileSync(file, `${file}.muninn-backup`);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
-  const what = [added.length ? `added muninn hooks for ${added.join(", ")}` : "", widened.length ? `updated muninn's ${widened.join(", ")} hook to also catch failed file reads, edits and searches` : ""].filter(Boolean).join("; ");
+  const what = [repaired.length ? `repaired muninn hooks for ${repaired.join(", ")}` : "", added.length ? `added muninn hooks for ${added.join(", ")}` : "", widened.length ? `updated muninn's ${widened.join(", ")} hook to also catch failed file reads, edits and searches` : ""].filter(Boolean).join("; ");
   console.log(`In ${file}: ${what}.${had ? " The previous file is saved next to it as .muninn-backup." : ""}`);
-  return [...added, ...widened];
+  return [...new Set([...added, ...widened, ...repaired])];
 }
 /** Installs for Claude Code, and for Codex when it is present. */
 export function install(events = ALL_EVENTS) {
@@ -107,3 +115,11 @@ export function installed(client: Client = "claude-code"): string[] {
   return Object.keys(EVENTS[client]).filter((ev) => (cfg.hooks?.[ev] ?? []).some((g: any) => g.hooks?.some(isOurs)));
 }
 export const clientName = (c: Client) => NAMES[c];
+
+/** Whether the startup command is configured for Codex. Trust and delivery are checked separately. */
+export function codexStartupState(): "missing" | "repair" | "configured" {
+  const cfg = read(files.codex());
+  const hooks = (cfg.hooks?.SessionStart ?? []).flatMap((g: any) => (g.hooks ?? []).filter(isOurs));
+  if (!hooks.length) return "missing";
+  return hooks.some((h: any) => wrongCodexClient(h.command)) ? "repair" : "configured";
+}

@@ -311,7 +311,7 @@ const routes: Record<string, Handler> = {
   // First run: what's on this Mac, then connect, download the model and read every repo, then the top finds.
   "GET /api/firstrun": async (db) => {
     const { logFiles, reposInLogs } = await import("../logs/discover.js");
-    const { installed, codexPresent } = await import("../commands/install.js");
+    const { installed, codexPresent, codexStartupState } = await import("../commands/install.js");
     const f = logFiles(); const repos = reposInLogs();
     const tools = [
       { id: "claude-code", name: "Claude Code", logs: f.claude.length, how: "Told by hooks: at session start, on your prompt, when a command fails" },
@@ -349,10 +349,10 @@ const routes: Record<string, Handler> = {
   },
   // Which coding tools are set up to be told, for Home's "Connected tools".
   "GET /api/tools": async (db, q) => {
-    const { installed, codexPresent } = await import("../commands/install.js");
+    const { installed, codexPresent, codexStartupState } = await import("../commands/install.js");
     const repo = q.get("repo");
     const rules = repo ? await (await import("../deliver/auto-rules.js")).rulesState(db, repo).catch(() => null) : null;
-    const out: { id: string; name: string; on: boolean; state: string; missing?: boolean }[] = [];
+    const out: { id: string; name: string; on: boolean; state: string; missing?: boolean; setup?: boolean; delivery?: unknown }[] = [];
     const cc = installed("claude-code").length > 0;
     out.push({ id: "claude-code", name: "Claude Code", on: cc, state: cc ? "Told by hooks" : "Not set up. Run muninn setup" });
     if (rules && repo) {
@@ -362,8 +362,24 @@ const routes: Record<string, Handler> = {
         out.push({ id, name, on: rules[id].on && !missing, missing, state: missing ? "Rules file missing" : rules[id].on ? how : "Off in this repo" });
       }
     }
-    if (codexPresent()) { const on = installed("codex").length > 0; out.push({ id: "codex", name: "Codex", on, state: on ? "Told by hooks" : "Not set up. Run muninn setup" }); }
+    if (codexPresent()) {
+      const startup = codexStartupState();
+      const delivery = (await db.execute({
+        sql: `SELECT d.ts, l.text FROM deliveries d JOIN lessons l ON l.id=d.lesson_id
+              WHERE d.tool='codex' AND d.event='SessionStart' AND d.outcome='sent'
+                AND (d.trigger_id IS NULL OR d.trigger_id != 'AGENTS.md')
+              ORDER BY d.ts DESC LIMIT 1`,
+      })).rows[0] ?? null;
+      const setup = startup !== "configured";
+      const state = startup === "repair" ? "Needs repair" : setup ? "Setup needed" : delivery ? "Startup lesson sent" : "Waiting for first startup lesson";
+      out.push({ id: "codex", name: "Codex", on: !setup && !!delivery, state, setup, delivery });
+    }
     return out;
+  },
+  "POST /api/codex-hooks": async () => {
+    const { codexPresent, installFor } = await import("../commands/install.js");
+    if (!codexPresent()) throw new Error("Open Codex on this Mac first.");
+    return { changed: installFor("codex").length > 0 };
   },
   // Your name for the sidebar: git's user.name, else your login on this Mac.
   "GET /api/settings": async (db, q) => {
