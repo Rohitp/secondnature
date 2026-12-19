@@ -1,3 +1,4 @@
+import { routes as recordRoutes } from "./routes-records.js";
 import type { Client } from "@libsql/client";
 import { execFileSync, spawn } from "node:child_process";
 import { userInfo } from "node:os";
@@ -38,7 +39,7 @@ const page = () => readFileSync(PAGE_PATH, "utf8");
 const BOOT = randomBytes(6).toString("hex");
 const pageHash = () => createHash("sha1").update(page()).digest("hex").slice(0, 12);
 
-type Handler = (db: Client, q: URLSearchParams, body: any) => Promise<unknown>;
+export type Handler = (db: Client, q: URLSearchParams, body: any) => Promise<unknown>;
 /** Where the page's first-run setup is: connecting tools, downloading the model, reading sessions, done or failed. */
 const firstRun: { stage: "idle" | "connecting" | "model" | "reading" | "done" | "error"; error: string | null } = { stage: "idle", error: null };
 let embedder: Promise<Embed> | null = null;
@@ -90,6 +91,7 @@ function aiState() {
   return { provider: o.provider, kind: o.kind ?? "usage", words: aiOutWords(o), reason: o.reason, since: o.at, until: o.until, other: findClient(other) ? other : null };
 }
 const routes: Record<string, Handler> = {
+  ...recordRoutes,
   "GET /api/working": async (db, q) => {
     const { workingNow, recentNotes } = await import("../plan/live.js");
     const repo = q.get("repo");
@@ -696,7 +698,10 @@ async function serveNow(args: string[], want: number) {
       finally { if (runner) await saveUsage(db, runner, "answer").catch(() => {}); res.end(); }
       return;
     }
-    const h = routes[`${req.method} ${url.pathname}`];
+    const lesson = url.pathname.match(/^\/api\/lessons\/([a-f0-9-]+)\/(check|remove|edit)$/i);
+    if (lesson) url.searchParams.set("id", lesson[1]!);
+    const path = lesson ? `/api/lessons/:id/${lesson[2]}` : url.pathname;
+    const h = routes[`${req.method} ${path}`];
     if (!h) return send(404, { error: "Not found." });
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
