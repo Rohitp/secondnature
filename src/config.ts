@@ -21,6 +21,8 @@ export const DEFAULTS = {
   /** How big a session's log must be to count as long, in bytes. */
   longSessionBytes: 1_000_000,
   maxPerDelivery: 3,
+  repoLessons: 10,
+  sharedLessons: 5,
   tokensPerDelivery: 300,
   tokensPerSession: 1000,
   hookLimitMs: 500,

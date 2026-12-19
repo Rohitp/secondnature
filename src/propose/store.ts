@@ -71,7 +71,7 @@ export async function dismiss(db: Client, id: string) {
 }
 
 /** Writes a proposal's changes, keeping each file's earlier content so Undo can put it back. */
-export async function apply(db: Client, id: string): Promise<{ files: string[] }> {
+async function prepare(db: Client, id: string) {
   const p = await getProposal(db, id);
   if (!p || p.status !== "proposed") throw new Error("That change isn't waiting any more.");
   const applier = appliers[p.kind];
@@ -80,6 +80,14 @@ export async function apply(db: Client, id: string): Promise<{ files: string[] }
   const changes = applier(p, root);
   if (typeof changes === "string") throw new Error(changes);
   const record = changes.map((c) => ({ file: c.file, before: existsSync(c.file) ? readFileSync(c.file, "utf8") : null, after: c.after }));
+  return {p, changes, record};
+}
+export async function preview(db: Client, id: string) {
+  return (await prepare(db,id)).record;
+}
+export async function apply(db: Client, id: string, expected?: unknown): Promise<{ files: string[] }> {
+  const {p, changes, record} = await prepare(db,id);
+  if (expected !== undefined && JSON.stringify(expected)!==JSON.stringify(record)) throw new Error("The file changed. Reload Review before applying it.");
   for (const c of changes) {
     if (c.after === null) { if (existsSync(c.file)) rmSync(c.file); }
     else { mkdirSync(dirname(c.file), { recursive: true }); writeFileSync(c.file, c.after); }
