@@ -1,4 +1,4 @@
-import { routes as recordRoutes } from "./routes-records.js";
+import { agentSource, routes as recordRoutes } from "./routes-records.js";
 import type { Client } from "@libsql/client";
 import { execFileSync, spawn } from "node:child_process";
 import { userInfo } from "node:os";
@@ -76,8 +76,8 @@ async function planView(db: Client, repo: string, branch: string | null) {
   const branches = await planBranches(db, repo, root);
   if (!branches.some((x) => x.name === b)) branches.unshift({ name: b, open: 0, merged: false });
   const { getHistory } = await import("../plan/history.js");
-  const { workingNow } = await import("../plan/live.js");
-  const working = await workingNow(db, repo, b).catch(() => []);
+  const { postedWorking } = await import("../plan/live.js");
+  const working = await postedWorking(db, repo, b).catch(() => []);
   return { branch: b, checkedOut, branches, plan: await getPlan(db, repo, b), history: await getHistory(db, repo, b), fileOn: await planFileOn(db, repo), working };
 }
 
@@ -92,34 +92,6 @@ function aiState() {
 }
 const routes: Record<string, Handler> = {
   ...recordRoutes,
-  "GET /api/working": async (db, q) => {
-    const { workingNow, recentNotes } = await import("../plan/live.js");
-    const repo = q.get("repo");
-    const ids = repo ? [repo] : (await db.execute("SELECT id FROM repos")).rows.map((r) => String(r.id));
-    const rows = [];
-    for (const id of ids) {
-      // A role may be waiting on two branches. workingNow normally combines rows with the same role.
-      const active = await workingNow(db, id, null);
-      for (const w of active) rows.push({ ...w, repo: id });
-      for (const n of await recentNotes(db, id)) {
-        if (
-          n.state === "waiting" &&
-          !active.some((w) => w.name === n.who && w.doing === n.text && w.state === "waiting")
-        )
-          rows.push({
-            name: n.who,
-            branch: n.branch,
-            state: n.state,
-            doing: n.text,
-            at: n.at,
-            repo: id,
-            from: "note",
-            kind: "note",
-          });
-      }
-    }
-    return rows.sort((a, b) => b.at.localeCompare(a.at));
-  },
   "GET /api/branches": async (db, q) => {
     const repo = q.get("repo");
     return (
@@ -158,7 +130,7 @@ const routes: Record<string, Handler> = {
     if (!l || l.id !== id) throw new Error("That lesson is gone.");
     const history = (
       await db.execute({
-        sql: "SELECT text,why,decided_at FROM lesson_edits WHERE lesson_id=? AND status='applied' ORDER BY decided_at DESC",
+        sql: "SELECT text,why,decided_at,by FROM lesson_edits WHERE lesson_id=? AND status='applied' ORDER BY decided_at DESC",
         args: [id],
       })
     ).rows;
@@ -192,6 +164,7 @@ const routes: Record<string, Handler> = {
     history.sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at)));
     return {
       ...l,
+      added: l.added_by === "agent" ? await agentSource(db, id) : undefined,
       history,
       sessionsTold: sessions.map((s) => ({
         ...s,

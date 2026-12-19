@@ -101,14 +101,18 @@ export async function uncheckedLessons(db: Client, repo: string | null) {
 }
 
 export async function reviewAdded(db: Client, id: string, action: "check" | "edit" | "remove", text?: string) {
+  return write(db, tx => decideAdded(tx, id, action, text));
+}
+
+/** The UI also snapshots the lesson for Undo inside this same transaction. */
+export async function decideAdded(tx: Pick<Client, "execute">, id: string, action: "check" | "edit" | "remove", text?: string, expected?: string) {
   if (!/^[a-f0-9-]{6,36}$/i.test(id)) throw new Error("Give a lesson id.");
-  return write(db, async tx => {
-    const l = await getLesson(tx, id);
-    if (!l || l.status !== "live" || l.added_by !== "agent" || l.checked_at) throw new Error("That lesson isn't waiting to be checked.");
-    if (action === "edit") {
-      const wording = words.max(1000).parse(text);
-      await decide(tx, l.id, { text: wording });
-    } else await decide(tx, l.id, { status: action === "check" ? "live" : "retired" });
-    return { ok: true, id: l.id };
-  });
+  const l = await getLesson(tx, id);
+  if (!l || l.status !== "live" || l.added_by !== "agent" || l.checked_at) throw new Error("That lesson isn't waiting to be checked.");
+  if (expected && l.updated_at !== expected) throw new Error("This lesson changed. Reload Review to see its words.");
+  if (action === "edit") {
+    const wording = words.max(1000).parse(text);
+    await decide(tx, l.id, { text: wording });
+  } else await decide(tx, l.id, { status: action === "check" ? "live" : "retired" });
+  return { ok: true, id: l.id };
 }

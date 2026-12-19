@@ -8,6 +8,8 @@ import { addItem, applyNotes, getPlan, planMarkdown } from "../src/plan/plan.js"
 import { repoIdentity } from "../src/repo/identity.js";
 import { openDb } from "../src/store/db.js";
 import { ensureRepo } from "../src/store/lessons.js";
+import { routes } from "../src/ui/routes-records.js";
+import { record } from "../src/store/records.js";
 import { tmp, useHome, write } from "./helpers.js";
 
 let root = ""; let repo = ""; let logs = "";
@@ -54,6 +56,28 @@ describe("working now", () => {
     expect(rows.some((r) => r.kind === "subagent" && r.parent === "m12-ui-library")).toBe(true);
     // Another branch's plan doesn't list them.
     expect(await workingNow(await openDb(), repo, "feat/other")).toEqual([]);
+  });
+
+  it("only sends posted notes and records to the UI, never chat or subagent briefs", async () => {
+    const { wt } = seedRun();
+    write(join(dirFor(wt), "child", "subagents", "agent-a2.jsonl"), [
+      { type: "user", cwd: wt, isSidechain: true, sessionId: "child", agentId: "a2", timestamp: at(1),
+        message: { role: "user", content: "[Workflow harness — user request] Hand this task to Codex privately." } },
+    ]);
+    const db = await openDb();
+    const working = () => routes["GET /api/working"]!(db, new URLSearchParams({ repo }), {});
+    const active = await working();
+    expect(active).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "m12-ui-library", doing: null }),
+      expect.objectContaining({ kind: "subagent", doing: null }),
+    ]));
+    expect(JSON.stringify(active)).not.toMatch(/Re-running|check PR|Workflow harness|Hand this task|privately|Build the UI/);
+    await callTool(db, "plan_note", { repo, branch: "main", who: "builder", state: "waiting", text: "Which check should I run?" }, async () => null);
+    await record(db, repo, "main", { kind: "decision", who: "reviewer", text: "Use the test provider.", why: "Safe in tests." }, "codex", null);
+    expect(await working()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ from: "note", state: "waiting", doing: "Which check should I run?" }),
+      expect.objectContaining({ from: "record", doing: "Use the test provider." }),
+    ]));
   });
 
   it("uses the agent's own note over muninn's guess, wherever the note was written", async () => {

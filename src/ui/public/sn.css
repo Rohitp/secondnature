@@ -339,3 +339,7 @@ details.sn-word>span{position:static;width:auto}
 .sn-nav__foot{display:flex;flex-direction:row;border:0;margin:0;padding:0;flex-wrap:wrap}
 .sn-nav__item{padding-inline:6px}
 }
+
+/* PlainWord explanations inside tags use the same sentence case as the rest of the page. */
+.th-tag .sn-word>span{white-space:normal;text-transform:none;letter-spacing:normal}
+.th-tag details.sn-word{text-transform:inherit;letter-spacing:inherit}
