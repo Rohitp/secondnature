@@ -29,7 +29,7 @@ ${JSON.stringify(items, null, 1)}`;
 }
 export function parseExplain(reply: string, n: number): (Explained | null)[] {
   const start = reply.indexOf("["); const end = reply.lastIndexOf("]");
-  if (start < 0 || end < 0) throw new Error("the writer did not return JSON");
+  if (start < 0 || end < 0) throw new Error("the LLM did not return JSON");
   const out: (Explained | null)[] = new Array(n).fill(null);
   for (const x of Out.parse(JSON.parse(reply.slice(start, end + 1)))) if (x.i >= 0 && x.i < n && x.plain.trim()) out[x.i] = { plain: x.plain.trim(), questions: x.questions.map((q) => q.trim()).filter(Boolean) };
   return out;

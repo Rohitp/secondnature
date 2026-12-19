@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import type { Client } from "@libsql/client";
 import { createInterface, type Interface } from "node:readline/promises";
 import { settings } from "../config.js";
@@ -142,7 +143,7 @@ export async function review(db: Client, repo: string | null, lessons?: Lesson[]
     const l = await getLesson(db, first.id);
     if (!l || l.status !== "proposed") continue;
     const ev = await db.execute({ sql: "SELECT tool,quote FROM evidence WHERE lesson_id=? LIMIT 3", args: [l.id] });
-    console.log(`\n[${i}/${shown.length}] ${l.kind === "note" ? "NOTE: " : ""}${l.text}\n  ${l.added_by === "agent" ? `Suggested by ${l.agent_name} for ${l.scope === "global" ? "every repo" : "this repo"}` : `${l.signal === "engineer_correction" ? "You said this" : l.signal === "explained" ? "you explained this" : l.signal}, ${l.sessions} session(s)`}`);
+    console.log(`\n[${i}/${shown.length}] ${l.kind === "note" ? "NOTE: " : ""}${l.text}\n  ${l.added_by === "agent" ? `Suggested by ${agentName(l.agent_name)} for ${l.scope === "global" ? "every repo" : "this repo"}` : `${l.signal === "engineer_correction" ? "You said this" : l.signal === "explained" ? "you explained this" : l.signal}, ${l.sessions} session(s)`}`);
     if (l.why) console.log(`  Why: ${l.why}`);
     for (const e of ev.rows) console.log(`  ${e.tool}: ${e.quote}`);
     await markShown(db, l.id);
@@ -175,7 +176,7 @@ export async function review(db: Client, repo: string | null, lessons?: Lesson[]
   for (const item of added) {
     const l = await getLesson(db, item.id);
     if (!l || l.checked_at || l.status !== "live") continue;
-    console.log(`\n[${l.id.slice(0, 8)}] ${l.agent_name} · ${l.text}\n  Why: ${l.why}`);
+    console.log(`\n[${l.id.slice(0, 8)}] ${agentName(l.agent_name)} · ${l.text}\n  Why: ${l.why}`);
     for (const q of (await db.execute({ sql: "SELECT quote FROM evidence WHERE lesson_id=? ORDER BY seen_at DESC LIMIT 3", args: [l.id] })).rows) console.log(`  “${q.quote}”`);
     const answer = (await rl.question("  (k)eep, (e)dit, (r)emove, (l)ater? ")).trim().toLowerCase();
     if (answer.startsWith("k")) await reviewAdded(db, l.id, "check");

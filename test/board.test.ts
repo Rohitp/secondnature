@@ -121,10 +121,10 @@ it("shows the waiting agent first, its parent, and a run with grouped commands, 
   expect(page.told[0]?.help).toContain("Yes");
   expect(page.lanes[1]?.steps).toEqual(expect.arrayContaining([
     expect.objectContaining({text:"Ran pnpm test --run 6 times, 5 failed."}),
-    expect.objectContaining({text:"Waited 8 min for the reviewer.",until:at(12)})]));
-  expect(page.asks[0]?.text).toBe("The builder searched past sessions for “refund limit” and found 3 matches.");
+    expect.objectContaining({text:"Waited 8 min for the review agent.",until:at(12)})]));
+  expect(page.asks[0]?.text).toBe("The builder agent searched past sessions for “refund limit” and found 3 matches.");
   expect(JSON.stringify(page)).not.toMatch(/local-agent-mode|search_history|private output/);
-  expect(askSentence({surface:"mcp__private",query:"get_runs",branch:null,results:0},"local-agent-mode-muninn")).toBe("The agent asked muninn for help.");
+  expect(askSentence({surface:"mcp__private",query:"get_runs",branch:null,results:0},"local-agent-mode-muninn")).toBe("An agent asked muninn for help.");
 });
 
 it("delivers on the next Antigravity invocation even without a typed prompt", async () => {

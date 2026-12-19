@@ -48,7 +48,7 @@ export async function writePrWhy(db: Client, repo: string, branch: string, runne
   if (!ctx) throw new Error("There's nothing on this branch to write from yet: no plan and no session summaries.");
   const prompt = prWhyPrompt(branch, ctx.text);
   const reply = (runner.runAsync ? await runner.runAsync(prompt) : runner.run(prompt)).trim();
-  if (!reply) throw new Error("Your Claude didn't write anything. Try again.");
+  if (!reply) throw new Error("The LLM didn't write anything. Try again.");
   const out: PrWhy = { text: reply, sessions: ctx.sessions, at: new Date().toISOString() };
   await db.execute({ sql: "INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)", args: [key(repo, branch), JSON.stringify(out)] });
   return out;

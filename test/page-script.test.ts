@@ -1,3 +1,5 @@
+import { aiOutWords } from "../src/learn/writer.js";
+import { agentName } from "../src/actor.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Script } from "node:vm";
@@ -16,7 +18,7 @@ describe("the muninn page's script", () => {
 // Exercise the actual renderers without starting the page's background polling.
 function render(expression: string) {
   const html = readFileSync(join(import.meta.dirname, "../src/ui/public/index.html"), "utf8");
-  const source = html.split("<script>")[1]!.split("onhashchange =")[0]!;
+  const source = html.replace("/* agentName */", () => agentName.toString()).split("<script>")[1]!.split("onhashchange =")[0]!;
   return new Script(source + `
     data = {
       added: [{ id: "abcdef", agent_name: "<builder>", text: "Use <test>", why: "Avoid <prod>",
@@ -45,7 +47,7 @@ it("escapes the agent card and only shows it while lessons need checking", () =>
     expect(card).toContain("&lt;" + value + "&gt;");
   expect(render("data.added = []; review()")).not.toContain("Added by agents");
   expect(render('working([{ name: "builder", from: "log", doing: "Private chat" }])'))
-    .toContain("builder: working, no note yet");
+    .toContain("The builder agent: working, no note yet");
 });
 
 it("keeps the question above both views, escapes picks and shows the delivery receipt", () => {
@@ -55,7 +57,7 @@ it("keeps the question above both views, escapes picks and shows the delivery re
   `;
   for (const view of ["homeNext()", "agents()", "byTask = true; agents()"]) {
     const html = render(setup + view);
-    expect(html).toContain("Send to the &lt;fixer&gt;");
+    expect(html).toContain("Send to the &lt;fixer&gt; agent");
     expect(html).toContain("&lt;fake&gt;");
     expect(html).not.toMatch(/<fake>|<question>|<fixer>/);
   }
@@ -70,4 +72,18 @@ it("renders run steps with escaped session and step references for corrections",
   expect(html).toContain('data-wrong="&quot;&lt;id&gt;"');
   expect(html).toContain('data-step="2026-12-18 · Ran &lt;test&gt;"');
   expect(html).not.toMatch(/<test>|<builder>/);
+});
+
+it("names the coding agent on Review and the LLM in the paused notice", () => {
+  for (const [provider, tool, label] of [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"]] as const) {
+    const card = render(`data.added[0].agent_name = "${provider}"; data.added[0].added.tool = "${tool}"; review()`);
+    expect(card).toContain(`A ${label} agent ·`);
+    const words = aiOutWords({ provider, kind: "auth", at: "", until: "", reason: "" });
+    const notice = render(`page = "home"; notice({blocked:true, words:${JSON.stringify(words)}}, false)`);
+    expect(notice).toContain("The LLM that writes lessons is paused");
+    expect(notice).toContain(label.split(" ")[0] + "&#39;s login has expired");
+    for (const html of [card, notice])
+      expect(html.replace(/<[^>]+>/g, "")).not.toMatch(/\b(?:Claude(?: Code)?|Codex) (?:added|wrote|is|has|failed)\b/i);
+  }
+  expect(render('data.added[0].agent_name = "reviewer"; review()')).toContain("The review agent ·");
 });

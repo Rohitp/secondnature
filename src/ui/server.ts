@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import { correctSession, recentSessions } from "./sessions.js";
 import { agentSource, routes as recordRoutes } from "./routes-records.js";
 import type { Client } from "@libsql/client";
@@ -38,7 +39,7 @@ import { fileURLToPath } from "node:url";
 
 // Read on every request, so an edited page shows on the next load without a restart.
 const PAGE_PATH = join(dirname(fileURLToPath(import.meta.url)), "public", "index.html");
-const page = () => readFileSync(PAGE_PATH, "utf8");
+const page = () => readFileSync(PAGE_PATH, "utf8").replace("/* agentName */", () => agentName.toString());
 // Changes whenever this process starts, so an open tab can tell the server restarted with new code.
 const BOOT = randomBytes(6).toString("hex");
 const pageHash = () => createHash("sha1").update(page()).digest("hex").slice(0, 12);
@@ -196,7 +197,7 @@ export const routes: Record<string, Handler> = {
         if (l)
           out.push({
             ...l, youSaidThis: false,
-            edit: { id: e.id, before: e.before, after: e.text, why: e.why, quotes: e.quotes, at: e.updated_at },
+            edit: { id: e.id, by: e.by, before: e.before, after: e.text, why: e.why, quotes: e.quotes, at: e.updated_at },
           });
       }
     for (const l of others.slice(0, limit - out.length)) out.push(await lessonDetail(db, l.id));
@@ -366,7 +367,7 @@ export const routes: Record<string, Handler> = {
   "GET /api/ask": async (db, q) => askData(db, q.get("q") ?? "", q.get("repo") || null, { includeWaiting: true, embed: await embed().catch(() => undefined) }),
   "POST /api/answer": async (db, _q, b) => {
     const runner = pickRunner("background");
-    if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+    if (!runner) throw new Error("Choose an LLM in Settings in muninn ui.");
     try { const r = await askInThread(db, String(b.q ?? ""), b.repo || null, runner, await embed(), b.thread ? String(b.thread) : null); return { ...r.answer, sources: await withLinks(db, r.answer.sources), thread: r.thread }; }
     finally { await saveUsage(db, runner, "answer"); }
   },
@@ -542,7 +543,7 @@ export const routes: Record<string, Handler> = {
     if (b.writer === "" || b.writer === "claude" || b.writer === "codex") change.writer = b.writer;
     if ("writers" in b) {
       if (!Array.isArray(b.writers) || b.writers.some((n: any) => !writerNames.includes(n)) || new Set(b.writers).size !== b.writers.length)
-        throw new Error("Choose each writer at most once.");
+        throw new Error("Choose each LLM at most once.");
       change.writers = b.writers;
       if (settings().writer !== "none") change.writer = "";
     }
@@ -591,7 +592,7 @@ export const routes: Record<string, Handler> = {
     if (b.action === "find") {
       const run = b.run as import("../commands/run-findings.js").Run;
       if (!run?.id || !Array.isArray(run.sessions) || !Array.isArray(run.handoffs)) throw new Error("That run is missing its sessions.");
-      const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+      const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an LLM in Settings in muninn ui.");
       try { return await m.findRunFindings(db, run, runner); } finally { await saveUsage(db, runner, "run findings"); }
     }
     // The runs the page shows: their numbers, and findings kept from an earlier look.
@@ -603,7 +604,7 @@ export const routes: Record<string, Handler> = {
   "GET /api/pr-why": async (db, q) => { const repo = q.get("repo"), branch = q.get("branch"); if (!repo || !branch) throw new Error("Pick a repo and branch first."); return (await import("../commands/pr-why.js")).savedPrWhy(db, repo, branch); },
   "POST /api/pr-why": async (db, _q, b) => {
     const repo = String(b.repo ?? ""), branch = String(b.branch ?? ""); if (!repo || !branch) throw new Error("Pick a repo and branch first.");
-    const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+    const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an LLM in Settings in muninn ui.");
     try { return await (await import("../commands/pr-why.js")).writePrWhy(db, repo, branch, runner); } finally { await saveUsage(db, runner, "pull request why"); }
   },
   // The last few exchanges of the session that wrote a handoff, for "Show that session".
@@ -697,6 +698,8 @@ async function serveNow(args: string[], want: number) {
     catch { /* the picker still has what muninn already knew */ }
   };
   setInterval(() => void checkScan(db).catch(() => {}), 5000).unref();
+  // Read the session logs once now, so the first "Is it helping?" doesn't wait on them.
+  for (const r of [null, here]) void routes["GET /api/impact"]!(db, new URLSearchParams(r ? { repo: r } : {}), {}).catch(() => {});
   await listReposFromLogs();
   setInterval(listReposFromLogs, 10 * 60_000).unref();
   const port = process.env.MUNINN_UI_PORT ? Number(process.env.MUNINN_UI_PORT) : want;
@@ -730,7 +733,7 @@ async function serveNow(args: string[], want: number) {
       }, 15_000);
       const runner = pickRunner("background");
       try {
-        if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+        if (!runner) throw new Error("Choose an LLM in Settings in muninn ui.");
         const b = JSON.parse((await readBody(req)) || "{}");
         const r = await askInThread(db, String(b.q ?? ""), b.repo || null, runner, await embed(), b.thread ? String(b.thread) : null, line);
         line({ stage: "done", ...r.answer, sources: await withLinks(db, r.answer.sources), thread: r.thread });

@@ -2,7 +2,6 @@ import { Worker } from "node:worker_threads";
 import type { Client } from "@libsql/client";
 import { reportData } from "../commands/report.js";
 import { judgeLessons, type Proof } from "../learn/proof.js";
-import type { Run } from "../workflow/runs.js";
 import type { Handler } from "./server.js";
 
 function logReader() {
@@ -28,11 +27,13 @@ function logReader() {
     idle.refresh();
     if (!pending.size) worker.unref();
   });
-  return { stop, read: (repo: string | null, days?: number) => new Promise<unknown>((resolve, reject) => {
+  const ask = (message: object) => new Promise<unknown>((resolve, reject) => {
     worker.ref();
     pending.set(++next, { resolve, reject });
-    worker.postMessage({ id: next, repo, days });
-  }) };
+    worker.postMessage({ id: next, ...message });
+  });
+  return { stop, read: (repo: string | null, days?: number) => ask({ repo, days }),
+    starts: () => ask({ starts: true }) as Promise<{ repo: string | null; start: string }[]> };
 }
 let reader: ReturnType<typeof logReader> | undefined;
 export const insights = (repo: string | null, days: number) => (reader ??= logReader()).read(repo, days);
@@ -40,14 +41,13 @@ export const insights = (repo: string | null, days: number) => (reader ??= logRe
 export async function savedProof(db: Client, repo: string | null): Promise<Proof> {
   const trims = await db.execute({ sql: "SELECT 1 FROM proposals WHERE kind='trim' AND status='applied' AND (? IS NULL OR repo_id=?) LIMIT 1", args: [repo, repo] });
   if (trims.rows.length) return (reader ??= logReader()).read(repo) as Promise<Proof>;
-  // The scan already stored each session's start. Count a parent just once,
-  // even if an older run also contains it.
-  const runs = await db.execute({ sql: "SELECT data FROM runs WHERE ? IS NULL OR repo_id=?", args: [repo, repo] });
-  const starts = new Map<string, string>();
-  for (const r of runs.rows) for (const s of (JSON.parse(String(r.data)) as Run).sessions)
-    if (!s.parent_session && s.started_at && s.started_at < (starts.get(s.id) ?? "9999")) starts.set(s.id, s.started_at);
-  return judgeLessons(db, repo, await reportData(db, repo, []), [...starts.values()]);
+  // Reading every session log is the slow part, so keep just when each session started (and its repo) and
+  // read the logs again only after a scan. Lesson changes then judge again in well under a second.
+  starts ??= (reader ??= logReader()).starts();
+  const all = await starts.catch((e) => { starts = undefined; throw e; });
+  return judgeLessons(db, repo, await reportData(db, repo, []), all.filter((s) => !repo || s.repo === repo).map((s) => s.start));
 }
+let starts: Promise<{ repo: string | null; start: string }[]> | undefined;
 
 type Entry = { compute: () => Promise<unknown>; result?: Promise<unknown>; at: number };
 const caches = new WeakMap<Client, { stamp: string; revision: string; entries: Map<string, Entry> }>();
@@ -65,7 +65,7 @@ export async function checkScan(db: Client, force = false) {
   const cache = caches.get(db);
   if (!cache) caches.set(db, { stamp, revision, entries: new Map() });
   else if (force || cache.stamp !== stamp || cache.revision !== revision) {
-    if (cache.stamp !== stamp) reader?.stop();
+    if (cache.stamp !== stamp) { reader?.stop(); starts = undefined; }
     cache.stamp = stamp;
     cache.revision = revision;
     for (const entry of cache.entries.values()) refresh(entry);

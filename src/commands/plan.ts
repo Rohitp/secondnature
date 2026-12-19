@@ -15,7 +15,7 @@ export async function planCmd(args: string[]) {
   if (!args[0]) return showPlan();
   if (args[0] !== "tidy") { console.log('Usage: muninn plan [tidy|history] [--all-repos]'); return; }
   const runner = pickRunner();
-  if (!runner) { console.error("Choose an AI writer in Settings in muninn ui."); process.exitCode = 1; return; }
+  if (!runner) { console.error("Choose an LLM in Settings in muninn ui."); process.exitCode = 1; return; }
   const db = await openDb();
   const here = args.includes("--all-repos") ? null : repoIdentity(process.cwd());
   if (!args.includes("--all-repos") && !here) { console.error("This folder is not in a git repo. Run it inside one, or use --all-repos."); process.exitCode = 1; return; }
@@ -47,7 +47,7 @@ async function notesCmd(args: string[]) {
 
 async function historyCmd(args: string[]) {
   const runner = pickRunner("background");
-  if (!runner) { console.error("Choose an AI writer in Settings in muninn ui."); process.exitCode = 1; return; }
+  if (!runner) { console.error("Choose an LLM in Settings in muninn ui."); process.exitCode = 1; return; }
   const db = await openDb();
   const here = args.includes("--all-repos") ? null : repoIdentity(process.cwd());
   if (!args.includes("--all-repos") && !here) { console.error("This folder is not in a git repo. Run it inside one, or use --all-repos."); process.exitCode = 1; return; }

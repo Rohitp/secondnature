@@ -89,8 +89,8 @@ export function install(events = ALL_EVENTS) {
   }
   const codex = codexPresent() && !leftAlone("codex") ? installFor("codex", events.map((e) => (e === "PostToolUseFailure" ? "PostToolUse" : e))) : [];
   if (!done.length && !codex.length) { if (!leftAlone("claude-code")) console.log("muninn's hooks are already installed."); return; }
-  if ([...done, ...codex].includes("SessionEnd")) console.log('When a session ends, muninn writes a short handoff and may scan for lessons. Both send redacted excerpts to your Claude Code or Codex. Turn scans off with "autoLearn": false in muninn\'s config.json.');
-  if (codex.length) console.log('Codex runs a new hook only after you trust it: open Codex, type /hooks, and trust the muninn entries. Until then Codex skips them.');
+  if ([...done, ...codex].includes("SessionEnd")) console.log('When a session ends, muninn writes a short handoff and may scan for lessons. Both send redacted excerpts to the LLM. Turn scans off with "autoLearn": false in muninn\'s config.json.');
+  if (codex.length) console.log('A new hook runs in Codex only after you trust it: open Codex, type /hooks, and trust the muninn entries. Until then they are skipped.');
   if (done.length) console.log("Cursor also runs hooks from Claude Code's file. muninn spots Cursor and sends nothing there, since Cursor gets lessons through rules files (muninn cursor on).");
 }
 export const installLearnHook = () => install(["SessionEnd"]);

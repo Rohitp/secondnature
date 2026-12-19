@@ -115,7 +115,7 @@ export async function homeScreen(commandCount: number) {
   const { leftAlone } = await import("../config.js");
   if (hl.state === "not-set-up" && !leftAlone("claude-code")) needs.push(["secondnature isn't set up on this machine, so agents aren't told anything.", "muninn setup"]);
   else if (hl.state === "paused") needs.push(["secondnature is paused, so agents aren't told anything.", "muninn resume"]);
-  else if (hl.state === "problem") needs.push(["secondnature had a problem the last time Claude Code called it.", "muninn status"]);
+  else if (hl.state === "problem") needs.push(["secondnature had a problem the last time a Claude Code agent called it.", "muninn status"]);
   if (h.waiting.count) needs.push([`${c.bold(`${plural(h.waiting.count, "new lesson")} to review.`)} Agents aren't told until you keep one.`, "muninn ui"]);
   if (h.cameBack.length) needs.push([`${plural(h.cameBack.length, "problem")} you kept a lesson for came back: “${h.cameBack[0]!.text}”${h.cameBack.length > 1 ? " and others" : ""}.`, "muninn report"]);
   if (needs.length) for (const [what, cmd] of needs) out.push(`${mark.need()} ${what}`, `  ${next(cmd)}`);

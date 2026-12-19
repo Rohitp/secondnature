@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import type { Client } from "@libsql/client";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -43,6 +44,7 @@ export async function decisions(db: Client, repo: string, branch: string, start?
   if (!rows.length) return "";
   return ["Decisions on this branch", ...rows.map(r => {
     const detail = `${r.text} — ${r.why}`.replace(/\s+/g, " ");
-    return `- ${r.created_at.slice(0, 16).replace("T", " ")} UTC · ${r.who.replace(/\s+/g, " ")} · ${r.kind}: ${start && detail.length > 180 ? detail.slice(0, 179) + "…" : detail}`;
+    const by = /^(you|the engineer)$/i.test(r.who) || (r.kind === "correction" && r.who === "engineer") ? "the engineer" : agentName(r.who);
+    return `- ${r.created_at.slice(0, 16).replace("T", " ")} UTC · ${by.replace(/\s+/g, " ")} · ${r.kind}: ${start && detail.length > 180 ? detail.slice(0, 179) + "…" : detail}`;
   })].join("\n");
 }

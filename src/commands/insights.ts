@@ -119,7 +119,7 @@ export function spendLines(c: SpendBreakdown, top = 6): string[] {
   const usd = (x: number) => (x >= 100 ? `$${Math.round(x)}` : `$${x.toFixed(2)}`);
   const out = ["", `Where the spend went (${c.total.priced ? `about ${usd(c.total.costUsd)} at list price, ` : ""}every step's context counted)`];
   for (const r of c.rows.slice(0, top)) {
-    const who = r.coordinator ? "coordinator" : r.by === "agent" ? "run by an agent" : "you";
+    const who = r.coordinator ? "the coordinator agent" : r.by === "agent" ? "run by an agent" : "you";
     const bits = [`${r.total.steps} steps`, `about ${k(r.total.contextAvg)} context per step`];
     if (r.subagents.steps && r.total.costUsd) bits.push(`subagents ${pct(r.subagents.costUsd / r.total.costUsd)} of it`);
     out.push(`  ${pct(r.share)} ${r.label} (${who}): ${bits.join(", ")}`);
@@ -188,7 +188,7 @@ export function insightsText(i: Insights): string {
   }
   if (i.skills.length) { out.push("", "Skills you applied"); for (const s of i.skills) out.push(`  ${s.name}: used ${s.uses} time(s)`); }
   if (i.waiting.suggestions || i.waiting.changes) out.push("", `Waiting for you: ${[i.waiting.suggestions ? `${i.waiting.suggestions} suggested lesson(s)` : "", i.waiting.changes ? `${i.waiting.changes} proposed change(s)` : ""].filter(Boolean).join(" and ")}. Open muninn ui.`);
-  out.push("", `muninn's own AI calls: ${i.spend.calls}${i.spend.costUsd ? `, about $${i.spend.costUsd.toFixed(2)}` : ""}.`);
+  out.push("", `muninn's own LLM calls: ${i.spend.calls}${i.spend.costUsd ? `, about $${i.spend.costUsd.toFixed(2)}` : ""}.`);
   return out.join("\n");
 }
 

@@ -131,17 +131,17 @@ export async function rootsOf(db: Client, repo: string): Promise<string[]> {
 /** UI activity uses logs only for presence. Never copy task briefs or chat into the response. */
 export async function postedWorking(db: Client, repo: string, branch: string | null, at = Date.now()) {
   const notes = (await recentNotes(db, repo, at)).filter(n => !branch || n.branch === branch);
-  const rows: (Omit<WorkingRow, "from"> & { from: WorkingRow["from"] | "record" })[] = notes.map(n => ({
-    name: n.who, branch: n.branch, state: n.state, doing: n.text,
+  const rows: (Omit<WorkingRow, "from"> & { tool?: string; from: WorkingRow["from"] | "record" })[] = notes.map(n => ({
+    name: n.who, tool: n.tool, branch: n.branch, state: n.state, doing: n.text,
     at: n.at, from: "note", kind: "note",
   }));
   const records = await db.execute({
-    sql: `SELECT who,branch,session,text,created_at FROM records WHERE repo_id=? AND removed_at IS NULL
+    sql: `SELECT who,branch,session,text,created_at,kind,tool FROM records WHERE repo_id=? AND removed_at IS NULL
           AND (? IS NULL OR branch=?) AND created_at>=? ORDER BY created_at DESC`,
     args: [repo, branch, branch, new Date(at - NOTE_MS).toISOString()],
   });
   for (const r of records.rows)
-    rows.push({ name: String(r.who), branch: String(r.branch), state: "active", doing: String(r.text),
+    rows.push({ name: r.kind === "correction" && r.who === "engineer" ? "You" : String(r.who), tool: String(r.tool), branch: String(r.branch), state: "active", doing: String(r.text),
       at: String(r.created_at), from: "record", kind: "note" });
   const { live, recent } = liveAgents(repo, await rootsOf(db, repo), at);
   for (const { name, session, last, kind } of live) {
@@ -150,7 +150,7 @@ export async function postedWorking(db: Client, repo: string, branch: string | n
     if (notes.some(n => n.who.toLowerCase() === name.toLowerCase() && (!on || n.branch === on)) ||
         records.rows.some(r => r.session ? r.session === session.id :
           String(r.who).toLowerCase() === name.toLowerCase() && (!on || r.branch === on))) continue;
-    rows.push({ name, branch: on || null, state: "active", doing: null, at: last, from: "log", kind });
+    rows.push({ name, tool: session.tool, branch: on || null, state: "active", doing: null, at: last, from: "log", kind });
   }
   return rows.sort((a, b) => b.at.localeCompare(a.at));
 }

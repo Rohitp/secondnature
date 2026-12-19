@@ -37,7 +37,7 @@ describe("each repo's block after the scan", () => {
   it("leads with what's new, counting the long-session reading too, then how it was found", () => {
     expect(repoBlock({ ...base, review: { calls: 2, sessions: 1, added: 5, known: 0 }, notes: ['Two kept lessons come from the same quotes: "A" and "B".'] })).toEqual([
       "rohitp/servanda (9 sessions): 5 new suggestions, waiting in muninn ui.",
-      "  Spotted 5 moments: 2 matched lessons you already have, 0 new and 3 judged noise by your Claude.",
+      "  Spotted 5 moments: 2 matched lessons you already have, 0 new and 3 judged noise by the LLM.",
       "  Read 2 parts of 1 long session: 5 new suggestions.",
       '  Two kept lessons come from the same quotes: "A" and "B".',
     ]);

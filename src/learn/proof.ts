@@ -25,6 +25,10 @@ export const PROOF_MIN_SESSIONS = 3;
 
 const startOf = (s: Session) => s.events.reduce((m, e) => (e.ts && (!m || e.ts < m) ? e.ts : m), "");
 
+/** When each top-level session started, and its repo: all the proof needs from the logs, small enough to keep. */
+export const sessionStarts = (sessions: Session[]) => sessions.filter((s) => !s.parent)
+  .map((s) => ({ repo: s.cwd ? repoIdentity(s.cwd) : null, start: startOf(s) })).filter((s) => s.start);
+
 export async function proofData(db: Client, repo: string | null, sessions: Session[]): Promise<Proof> {
   const report = await reportData(db, repo, sessions);
   const here = sessions.filter((s) => !s.parent && (!repo || (s.cwd && repoIdentity(s.cwd) === repo)));

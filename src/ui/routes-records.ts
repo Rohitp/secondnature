@@ -28,7 +28,7 @@ export const routes: Record<string, Handler> = {
     const repo = q.get("repo");
     if (!repo) throw new Error("Choose a repo.");
     return (await records(db, repo, q.get("branch") || null)).map(r => ({
-      ...r, who: roleName(r.who), text: plain(r.text), why: plain(r.why),
+      ...r, who: r.kind === "correction" && r.who === "engineer" ? "You" : roleName(r.who), text: plain(r.text), why: plain(r.why),
       quote: "quote" in r && r.quote ? plain(String(r.quote)) : null,
     }));
   },

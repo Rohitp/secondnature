@@ -99,7 +99,7 @@ export async function proposeSkills(db: Client, repo: string, sessions: Session[
     const evidence = w.sessions.slice(-3).map((s) => ({ session: s.id, tool: s.tool, ts: s.ts, quote: redact(w.examples.map((c) => `$ ${c.replace(/\s+/g, " ").slice(0, 80)}`).join("  ⟶  ")).slice(0, 400) }));
     const base: Omit<NewProposal, "title" | "why" | "payload"> = { repo_id: repo, kind: "skill", key: `skill:${w.key}`, evidence };
     if (runner && drafts.length && (!d || !d.name || !d.steps)) {
-      await propose(db, { ...base, title: "Not a reusable workflow", why: "Your Claude judged these steps a coincidence or one-off.", payload: {} }, { status: "dismissed" });
+      await propose(db, { ...base, title: "Not a reusable workflow", why: "The LLM judged these steps a coincidence or one-off.", payload: {} }, { status: "dismissed" });
       continue;
     }
     const name = slug(d?.name ?? w.steps.map((s) => s.split(" ").slice(0, 2).join(" ")).join(" then ")) || "repeated-steps";

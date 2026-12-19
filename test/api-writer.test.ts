@@ -110,7 +110,7 @@ it("does not retry refusal or ordinary errors, redacts secrets and falls back af
   expect(pausedWriters()).toEqual({});
   expect(await r.runAsync!("hi")).toBe("backup");
   expect(r.calls![0]?.provider).toBe("claude");
-  expect(writersWords()).toMatch(/Anthropic API key was refused.*writing with Claude.*muninn key set anthropic/);
+  expect(writersWords()).toMatch(/Anthropic API key was refused.*writing via Claude.*muninn key set anthropic/);
   expect(readFileSync(join(home(), "ai-out.json"), "utf8")).not.toContain(secret);
 });
 it.each(["openai", "openrouter"] as const)("requires a model for %s and reports the returned usage", async p => {

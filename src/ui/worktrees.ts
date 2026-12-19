@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import type { Client } from "@libsql/client";
 import { basename, sep } from "node:path";
 import { createHash } from "node:crypto";
@@ -18,8 +19,10 @@ function warning(a: Change, b: Change, file: string) {
   const target = off || b.tree.off || branch || b.tree.branch || base;
   const name = (t: Tree) => t.agent && !["agent","side session"].includes(t.agent.role) ? t.agent.role : t.main ? "main checkout" : plain(basename(t.path));
   const first = name(a.tree), second = name(b.tree);
+  const label = (t: Tree) => t.agent && !["agent","side session"].includes(t.agent.role)
+    ? agentName(t.agent.role, t.agent.tool) : agentName(null, t.agent?.tool) + " in the " + name(t) + " worktree";
   const id = createHash("sha256").update(JSON.stringify([repo,target,a.tree.path,b.tree.path,file,first,second,a.dirty,b.dirty])).digest("hex");
-  return { id, repo, branch: target, file: plain(file), first, second, firstDirty: a.dirty, secondDirty: b.dirty, paths: [a.tree.path, b.tree.path] };
+  return { id, repo, branch: target, file: plain(file), first: label(a.tree), second: label(b.tree), previousOrder: orderText({first: "the " + first, second: "the " + second}), firstDirty: a.dirty, secondDirty: b.dirty, paths: [a.tree.path, b.tree.path] };
 }
 
 export async function clashes(trees: Tree[]) {
@@ -92,19 +95,19 @@ export async function worktrees(db: Client, repo: string | null) {
   const trees = (await Promise.all(ids.map(r => forRepo(db,String(r.id))))).flat();
   const found = await clashes(trees);
   // A merge order already sent stays sent after a reload.
-  const sent = (await db.execute("SELECT repo_id,branch,text FROM records WHERE kind='decision' AND removed_at IS NULL AND text LIKE 'Merge the %'")).rows;
-  return { trees, clashes: found.map(c => ({ ...c,
-    sent: sent.some(r => r.repo_id === c.repo && r.branch === c.branch && r.text === orderText(c)) })) };
+  const sent = (await db.execute("SELECT repo_id,branch,text FROM records WHERE kind='decision' AND removed_at IS NULL AND text LIKE 'Merge %'")).rows;
+  return { trees, clashes: found.map(({previousOrder, ...c}) => ({ ...c,
+    sent: sent.some(r => r.repo_id === c.repo && r.branch === c.branch && (r.text === orderText(c) || r.text === previousOrder)) })) };
 }
 
-const orderText = (c: { first: string; second: string }) => `Merge the ${c.first}'s change first, then the ${c.second}'s.`;
+const orderText = (c: { first: string; second: string }) => `Merge ${c.first}'s change first, then ${c.second}'s.`;
 
 export async function mergeOrder(db: Client, repo: string, id: string) {
   if (!repo || !id) throw new Error("Choose a clash.");
   const c = (await worktrees(db,repo)).clashes.find(c => c.id === id);
   if (!c?.branch) throw new Error("That clash has changed. Reload the page.");
   await insertRecord(db,repo,c.branch,{
-    kind:"decision", who:"You", roles:["coordinator"],
+    kind:"decision", who:"the engineer", roles:["coordinator"],
     text:orderText(c),
     why:`Both changed ${c.file.slice(0,900)}. Merging both may clash.`,
   },"muninn",null);

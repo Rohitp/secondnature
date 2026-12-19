@@ -41,7 +41,7 @@ describe("when the AI runs out of usage", () => {
   it("pauses AI calls with plain words, lets scans go on without a writer, and clears once a call works", async () => {
     standIn("Claude AI usage limit reached|4102444800", 1);
     const runner = pickRunner("judge")!;
-    expect(() => runner.run("hi")).toThrow(/Your Claude is out of usage, so muninn's AI steps are paused until about/);
+    expect(() => runner.run("hi")).toThrow(/The LLM that writes lessons is paused until about.*the Claude account is out of usage/);
     expect(aiOut()).toMatchObject({ provider: "claude", until: new Date(4102444800 * 1000).toISOString() });
     // The next call stops at once instead of running the client again.
     await expect(runner.runAsync!("hi")).rejects.toMatchObject({ name: "AiUnavailable" });
@@ -57,7 +57,7 @@ describe("when the AI runs out of usage", () => {
 
   it("keeps the client's own words when it fails for another reason", () => {
     standIn("Invalid model name", 1);
-    expect(() => pickRunner("judge")!.run("hi")).toThrow(/Claude failed \(exit 1\): Invalid model name/);
+    expect(() => pickRunner("judge")!.run("hi")).toThrow(/The LLM failed via Claude \(exit 1\): Invalid model name/);
     expect(aiOut()).toBeNull();
   });
 });
@@ -79,7 +79,7 @@ describe("when the AI client's login has expired", () => {
     await expect(runner.runAsync!("hi")).rejects.toMatchObject({ name: "AiUnavailable" });
     const { handoffText } = await import("../src/handoff/handoff.js");
     const text = handoffText({ id: "h", repo_id: "r", branch: "main", session: "s", tool: "claude-code", text: "Did things.", created_at: new Date().toISOString() } as never);
-    expect(text).toMatch(/^muninn's AI steps are paused \(its login has expired\)/);
+    expect(text).toMatch(/^The LLM that writes notes is paused \(its login has expired\)/);
   });
 });
 
@@ -124,7 +124,7 @@ it("retries the same prompt once, bills Codex, skips Claude until retry, and lis
   expect(r.name).toBe("codex");
   expect(aiOut()).toBeNull();
   expect(pickWriter()?.name).toBe("codex");
-  expect(writersWords()).toMatch(/Claude's login has expired.*writing with Codex.*claude auth login/);
+  expect(writersWords()).toMatch(/Claude's login has expired.*writing via Codex.*claude auth login/);
   const execute = vi.fn();
   await saveUsage({ execute }, r, "test");
   expect(execute.mock.calls[0]![0].args[3]).toBe("codex");
@@ -132,7 +132,7 @@ it("retries the same prompt once, bills Codex, skips Claude until retry, and lis
   expect(readFileSync(join(home(), "calls"), "utf8")).toBe("claude\ncodex\ncodex\n");
   noteOut("codex", "out of credits");
   await expect(r.runAsync!("three")).rejects.toMatchObject({ name: "AiUnavailable", records: [{ provider: "claude" }, { provider: "codex" }] });
-  expect(writersWords()).toMatch(/Claude login.*Codex is out of usage/);
+  expect(writersWords()).toMatch(/Claude's login.*the Codex account is out of usage/);
   expect(pickWriter()).toBeNull();
 });
 it("reads an old pause, keeps the start of an expired login, and expires each limit separately", () => {

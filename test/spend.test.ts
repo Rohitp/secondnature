@@ -66,7 +66,7 @@ describe("where the spend went", () => {
     expect(c.reReadShare).toBeGreaterThan(0.99);
     const text = spendLines(c).join("\n");
     expect(text).toContain("Design catch-up (run by an agent): 900 steps, about 460k context per step");
-    expect(text).toContain("Workbench coordinator (coordinator)");
+    expect(text).toContain("Workbench coordinator (the coordinator agent)");
     expect(text).toContain("of the context taken in was the same context re-read on the next step");
     expect(text).toContain("3 session(s) carried over 300k of context per step");
   });

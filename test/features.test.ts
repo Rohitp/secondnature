@@ -154,7 +154,7 @@ describe("report", () => {
     await addEvidence(db, id, [{ tool: "codex", session: "new", ts: "2099-01-01T00:00:00Z", quote: "explain simply" }]);
     const [l] = (await reportData(db, "r")).lessons;
     expect(l).toMatchObject({ before: 1, after: 1, afterTools: ["codex"], route: "always-on" });
-    expect(l!.verdict).toContain("Codex wasn't getting lessons");
+    expect(l!.verdict).toContain("Agents in Codex weren't getting lessons");
   });
 });
 
@@ -242,7 +242,7 @@ describe("muninn's own AI calls", () => {
     const raw = JSON.stringify({ type: "result", is_error: false, result: "[]", total_cost_usd: 0.0001, usage: { input_tokens: 600, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, modelUsage: { "claude-haiku-5-5": {} } });
     const r = readReply("claude", "background", raw);
     expect(r).toMatchObject({ text: "[]", usage: { model: "claude-haiku-5-5", input: 600, output: 20, costUsd: 0.0001 } });
-    expect(() => readReply("claude", "judge", JSON.stringify({ is_error: true, result: "rate limited" }))).toThrow(/Your Claude is rate-limited, so muninn's AI steps are paused/);
+    expect(() => readReply("claude", "judge", JSON.stringify({ is_error: true, result: "rate limited" }))).toThrow(/The LLM that writes lessons is paused.*the Claude account is rate-limited/);
     const db = await openDb();
     await saveUsage(db, { name: "claude", calls: [r.usage, r.usage], run: () => "" }, "handoff");
     const { reportData } = await import("../src/commands/report.js");

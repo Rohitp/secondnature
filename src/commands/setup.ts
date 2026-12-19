@@ -103,7 +103,7 @@ export async function setup(args: string[]) {
   console.log(`\n${c.bold("What this does")}
 ${c.cmd("  Reads      ")}the session logs above, on this Mac. Never your code,
              unless a session quoted it.
-${c.cmd("  Sends      ")}redacted excerpts to the first available AI writer for each lesson.
+${c.cmd("  Sends      ")}redacted excerpts to the first available LLM for each lesson.
 ${modelCached() ? "" : `${c.cmd("  Downloads  ")}a 33 MB model, once, to compare text on this Mac.\n`}${c.cmd("  Changes    ")}adds hooks and rules files so agents can be told.
              Undo all of it with ${c.cmd("muninn uninstall")}.
 `);
@@ -139,8 +139,8 @@ ${modelCached() ? "" : `${c.cmd("  Downloads  ")}a 33 MB model, once, to compare
   console.log(`\n${c.bold("3  Read your sessions")}`);
   for (const t of on.filter((x) => x.sessions)) console.log(`   ${pad(t.name, 14)}${c.dim(plural(t.sessions, t.id === "cursor" ? "chat" : "session"))}`);
   const noClient = !pickRunner("judge");
-  if (noClient) console.log(`${c.warn("   ! No AI writer is available.")}
-     Only repeated instructions can become lessons. Choose a writer
+  if (noClient) console.log(`${c.warn("   ! No LLM is available.")}
+     Only repeated instructions can become lessons. Choose an LLM
      in Settings in ${c.cmd("muninn ui")}, then run ${c.cmd("muninn learn")}.`);
   const { openDb } = await import("../store/db.js");
   const db = await openDb();

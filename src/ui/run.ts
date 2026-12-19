@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import type { Client } from "@libsql/client";
 import { existsSync, globSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -13,6 +14,10 @@ type Segment = { start: number; end: number; kind: "wait" | "work" | "back" | "s
 const time = Date.parse;
 const verbs = { started: "Started", handoff: "Handed work to", approved: "Approved work from",
   review_rejected: "Sent work back to", rework: "Made a fix after approval for" };
+
+function runAgent(run: Run, role: string) {
+  return agentName(roleName(role), run.sessions.find(x => x.role === role)?.tool);
+}
 
 function timeline(s: RunSession, run: Run, events: LogEvent[]) {
   const steps: Step[] = [], segments: Segment[] = [];
@@ -38,7 +43,7 @@ function timeline(s: RunSession, run: Run, events: LogEvent[]) {
     const start = time(last), end = time(at);
     if (end <= start) return;
     const folded = end - start > 180000 && (!!waitingFor || points.length > 0);
-    if (folded) add(last, `Waited ${Math.round((end-start)/60000)} min${waitingFor ? " for the " + waitingFor : ""}.`).until = at;
+    if (folded) add(last, `Waited ${Math.round((end-start)/60000)} min${waitingFor ? " for " + waitingFor : ""}.`).until = at;
     const kind = folded || waitingFor ? "wait" : fixing ? "back" : s.parent_session ? "sub" : "work";
     const prev = segments.at(-1);
     if (prev?.kind === kind) prev.end = end;
@@ -55,9 +60,9 @@ function timeline(s: RunSession, run: Run, events: LogEvent[]) {
         if (from) segments.push({ start: time(at), end: time(at), kind: "tick" });
         else fixing = true;
       }
-      if (from && h.kind === "handoff") { waitingFor = roleName(h.to_role); fixing = false; }
+      if (from && h.kind === "handoff") { waitingFor = runAgent(run, h.to_role); fixing = false; }
       if (from || h.kind === "review_rejected" || h.kind === "approved")
-        add(at, (from ? verbs[h.kind] + " " + roleName(h.to_role) : "The " + roleName(h.from_role) +
+        add(at, (from ? verbs[h.kind] + " " + runAgent(run, h.to_role) : runAgent(run, h.from_role).replace(/^./, c => c.toUpperCase()) +
           (h.kind === "approved" ? " approved the work" : " sent the work back")) + (h.note ? " — " + plain(h.note) : "."));
       continue;
     }
@@ -134,13 +139,13 @@ export async function runPage(db: Client, id: string, repo: string | null) {
   }
   for (const lane of lanes.values()) lane.steps.sort((a,b) => time(a.at)-time(b.at));
   const records = (await db.execute({
-    sql: `SELECT kind,text,who,created_at FROM records WHERE repo_id=? AND removed_at IS NULL AND
+    sql: `SELECT kind,text,who,tool,created_at FROM records WHERE repo_id=? AND removed_at IS NULL AND
           ((kind='correction' AND session IN (SELECT value FROM json_each(?))) OR
            (kind='decision' AND branch=? AND created_at BETWEEN ? AND ?)) ORDER BY created_at`,
     args:[r.repo_id,ids,branch ?? null,r.started_at,end],
-  })).rows.map(x => ({kind:x.kind,text:plain(String(x.text)),who:roleName(String(x.who)),at:x.created_at}));
+  })).rows.map(x => ({kind:x.kind,text:plain(String(x.text)),tool:x.tool,who:x.kind === "correction" && x.who === "engineer" ? "You" : roleName(String(x.who)),at:x.created_at}));
   const deliveries = (await db.execute({
-    sql: `SELECT d.session,d.ts,d.event,d.trigger_id,l.id,l.role,
+    sql: `SELECT d.session,d.tool,d.ts,d.event,d.trigger_id,l.id,l.role,
           coalesce((SELECT json_extract(snapshot,'$.text') FROM lesson_versions v
                     WHERE v.lesson_id=l.id AND v.changed_at<=d.ts AND json_extract(snapshot,'$.text') IS NOT NULL
                     ORDER BY v.changed_at DESC LIMIT 1), l.text) text,
@@ -154,11 +159,11 @@ export async function runPage(db: Client, id: string, repo: string | null) {
     const effect = effects.find(x => x.id === d.id && ["working","not_working"].includes(x.verdict));
     const help = d.verdict === "helped" ? "Yes. You said it helped." : d.verdict === "wrong" ? "No. You said it was wrong."
       : effect ? "Across runs, " + plain(effect.summary) : "Can't tell. Nothing needed explaining in this run.";
-    return { role:roleName(roles.get(String(d.session))), text:plain(String(d.text)), at:d.ts, help,
+    return { tool:d.tool, role:roleName(roles.get(String(d.session))), text:plain(String(d.text)), at:d.ts, help,
       start:d.event === "SessionStart" || d.event === "SubagentStart", keyword:d.trigger_id && plain(String(d.trigger_id)) };
   });
   const problems = r.handoffs.filter(h => h.kind === "review_rejected" || h.kind === "rework").map(h => ({
-    back:h.kind === "review_rejected", from:roleName(h.from_role), to:roleName(h.to_role), at:h.at,
+    back:h.kind === "review_rejected", from:runAgent(r, h.from_role), to:runAgent(r, h.to_role), at:h.at,
     reason:plain(h.note || h.evidence || "The agent left no reason."),
   }));
   return { repo:r.repo_id, branch:branch && plain(branch), start:r.started_at, end, going, tokensIn:r.tokens_in ?? 0, tokensOut:r.tokens_out ?? 0,

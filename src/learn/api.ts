@@ -75,5 +75,5 @@ export function callApiSync(r: Request): Reply {
   try {
     return JSON.parse(execFileSync(process.execPath, [child], { input: JSON.stringify(r), encoding: "utf8", timeout: 180_000,
       env: { ...process.env, MUNINN_CHILD_KEY: keyFor(r.provider) }, maxBuffer: 1 << 24, stdio: "pipe" }));
-  } catch { throw new Error("The API writer stopped before it could reply."); }
+  } catch { throw new Error("The LLM using the API key stopped before it could reply."); }
 }

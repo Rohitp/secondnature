@@ -1,3 +1,4 @@
+import { agentName } from "../src/actor.js";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
@@ -8,7 +9,7 @@ import { createLesson } from "../src/store/lessons.js";
 import { useHome } from "./helpers.js";
 
 const html = readFileSync("src/ui/public/index.html","utf8");
-const source = html.split("<script>")[1]!.split("onhashchange =")[0]!;
+const source = html.replace("/* agentName */", () => agentName.toString()).split("<script>")[1]!.split("onhashchange =")[0]!;
 const artwork = readFileSync("src/ui/public/hare.js","utf8");
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
