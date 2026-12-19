@@ -2,7 +2,7 @@ import type { Client } from "@libsql/client";
 import { cosine, type Embed } from "../embed/model.js";
 import { OWN_RUN_MARK, type Session } from "../logs/types.js";
 import { redact } from "../privacy/redact.js";
-import { addEvidence, createLesson, lessonVectors, touchSeen } from "../store/lessons.js";
+import { BLOCKED, addEvidence, createLesson, lessonVectors, touchSeen } from "../store/lessons.js";
 import type { Runner } from "./writer.js";
 
 /**
@@ -139,7 +139,7 @@ export async function reviewSessions(db: Client, repo: string, sessions: Session
           tool: s.tool, session: s.id, ts: q.line.ts,
           quote: (it.kind === "insight" ? `${q.line.who === "ENGINEER" ? "You" : q.line.who === "AGENT" ? "Agent" : "Failed"}: ` : "") + redact(q.quote).slice(0, 240),
         }));
-        if (existing.find((e) => e.vector && ["rejected", "retired"].includes(e.status) && cosine(e.vector, vector) >= 0.98)) continue;
+        if (existing.find((e) => e.vector && ["rejected", "retired"].includes(e.status) && cosine(e.vector, vector) >= BLOCKED)) continue;
         const keywords = (it.keywords ?? []).map((k) => String(k).toLowerCase().trim()).filter(Boolean).slice(0, 3);
         // An insight tied to a word is a fact about the project: kept for search, never waiting for review.
         const fact = it.kind === "insight" && keywords.length > 0;

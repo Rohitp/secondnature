@@ -10,7 +10,7 @@ function flags(args: string[]) {
   const f: Record<string, string | boolean> = {}; const rest: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
-    if (a === "--always-on" || a === "--global" || a === "--repo-scope" || a === "--not-always-on" || a === "--yes") f[a.slice(2)] = true;
+    if (a === "--added" || a === "--all" || a === "--always-on" || a === "--global" || a === "--repo-scope" || a === "--not-always-on" || a === "--yes") f[a.slice(2)] = true;
     else if (a.startsWith("--")) f[a.slice(2)] = args[++i] ?? "";
     else rest.push(a);
   }
@@ -40,6 +40,11 @@ export async function list(args: string[]) {
   const { f } = flags(args);
   const db = await openDb();
   const repo = f.all ? null : repoIdentity(process.cwd());
+  if (f.added) {
+    const { uncheckedLessons } = await import("../store/agent-lessons.js");
+    for (const l of await uncheckedLessons(db, repo)) console.log(`${l.id.slice(0, 8)}  ${l.agent_name}  ${l.text}`);
+    return;
+  }
   for (const l of await listLessons(db, { repo, ...(typeof f.status === "string" ? { status: f.status } : {}) })) console.log(`${l.id.slice(0, 8)}  ${l.status.padEnd(8)} ${String(l.signal ?? l.source).padEnd(17)} ${l.text.length > 100 ? l.text.slice(0, 99) + "…" : l.text}`);
 }
 export async function show(args: string[]) {
@@ -47,6 +52,12 @@ export async function show(args: string[]) {
   const t = await db.execute({ sql: "SELECT pattern FROM triggers WHERE lesson_id=?", args: [l.id] });
   const e = await db.execute({ sql: "SELECT tool,seen_at,quote FROM evidence WHERE lesson_id=?", args: [l.id] });
   console.log(JSON.stringify({ ...l, triggers: t.rows.map((r) => r.pattern), evidence: e.rows }, null, 2));
+}
+export async function checkAdded(args: string[], action: "check" | "remove") {
+  const { db, l } = await need(args[0]);
+  const { reviewAdded } = await import("../store/agent-lessons.js");
+  await reviewAdded(db, l.id, action);
+  console.log(`${action === "check" ? "Kept" : "Removed"} ${l.id.slice(0, 8)}.`);
 }
 export async function edit(args: string[]) {
   const { f, rest } = flags(args);

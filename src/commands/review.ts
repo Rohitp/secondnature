@@ -3,7 +3,7 @@ import { createInterface, type Interface } from "node:readline/promises";
 import { settings } from "../config.js";
 import { cosine } from "../embed/model.js";
 import { pickToShow } from "../learn/pipeline.js";
-import { addToOlder, applyEdit, combine, decide, dismissEdit, getLesson, keywordsInUse, lessonsForKeyword, lessonVectors, listLessons, markShown, waitingEdits, type Lesson } from "../store/lessons.js";
+import { CLOSE, addToOlder, applyEdit, combine, decide, dismissEdit, getLesson, keywordsInUse, lessonsForKeyword, lessonVectors, listLessons, markShown, waitingEdits, type Lesson } from "../store/lessons.js";
 
 const STOP = new Set(["about", "after", "always", "before", "because", "never", "should", "their", "there", "these", "those", "using", "which", "would", "could", "answer", "answers", "agent", "lesson", "first", "other", "while", "without", "instead", "every", "where"]);
 /** A keyword the engineer would likely type for this lesson: a command or path in backticks, or its most specific word. */
@@ -43,7 +43,7 @@ export async function similar(db: Client, l: Lesson): Promise<{ lesson: Lesson; 
   for (const x of all) {
     if (x.id === l.id || !x.vector || !["proposed", "live"].includes(x.status)) continue;
     const score = cosine(me, x.vector);
-    if (score >= 0.75 && (!best || score > best.score)) best = { id: x.id, score };
+    if (score >= CLOSE && (!best || score > best.score)) best = { id: x.id, score };
   }
   const lesson = best ? await getLesson(db, best.id) : null;
   return lesson && best ? { lesson, score: best.score } : null;
@@ -61,7 +61,11 @@ export type Defaults = { route: "always" | "keyword" | "none"; keywords: string[
  * What muninn would pick, so most reviews are one keypress or one click:
  * how-you-work lessons always-on everywhere; notes and command fixes on their keywords; the rest always-on here.
  */
-export function defaultRoute(l: Pick<Lesson, "text" | "kind" | "signal" | "suggested_keywords" | "suggested_scope">): Defaults {
+export function defaultRoute(l: Pick<Lesson, "text" | "kind" | "signal" | "suggested_keywords" | "suggested_scope" | "requested_when">): Defaults {
+  if (l.requested_when) return {
+    route: l.requested_when === "every_session" ? "always" : l.requested_when === "keyword" ? "keyword" : "none",
+    keywords: JSON.parse(l.suggested_keywords ?? "[]"), global: l.suggested_scope === "global",
+  };
   // A rule you stated once: told every session, but in this repo only until you widen it or it comes up elsewhere.
   if (l.signal === "stated") return { route: "always", keywords: [], global: false };
   if (isPreference(l)) return { route: "always", keywords: [], global: true };
@@ -77,7 +81,7 @@ export function defaultRoute(l: Pick<Lesson, "text" | "kind" | "signal" | "sugge
 
 async function chooseRoute(db: Client, rl: Interface, l: Lesson, explained: { done: boolean }) {
   if (!explained.done) { console.log(HOW); explained.done = true; }
-  const pref = isPreference(l);
+  const pref = !l.requested_when && isPreference(l);
   const def = defaultRoute(l);
   if (pref) console.log("  This is about how you like to work, so always-on fits best. A keyword misses the many ways you'd say it.");
   const letter = def.route === "always" ? "a" : def.route === "keyword" ? "k" : "n";
@@ -108,10 +112,14 @@ export async function review(db: Client, repo: string | null, lessons?: Lesson[]
   const shown = pickToShow(all, settings().shownPerRun);
   // New wording for kept lessons, from later sessions: shown first, as a before and after.
   const edits = lessons ? [] : await waitingEdits(db, repo);
-  if (!shown.length && !edits.length) { console.log("No lessons waiting for review."); return; }
+  const { uncheckedLessons, reviewAdded } = await import("../store/agent-lessons.js");
+  const added = lessons ? [] : await uncheckedLessons(db, repo);
+  const heading = "added by an agent — keep, edit or remove";
+  if (!shown.length && !edits.length && !added.length) { console.log("No lessons waiting for review."); return; }
   if (!process.stdin.isTTY) {
     if (edits.length) { console.log(`${edits.length} edit(s) to kept lessons waiting:`); for (const e of edits) console.log(`- now:   ${e.before}\n  after: ${e.text}`); }
     if (shown.length) { console.log(`${all.length} lessons waiting. Not a terminal, so nothing changes. Top ${shown.length}:`); for (const l of shown) console.log(`- [${l.signal}] ${l.text}`); }
+    if (added.length) { console.log(heading); for (const l of added) console.log(`- [${l.id.slice(0, 8)}] ${l.text}`); }
     return;
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -130,7 +138,7 @@ export async function review(db: Client, repo: string | null, lessons?: Lesson[]
     const l = await getLesson(db, first.id);
     if (!l || l.status !== "proposed") continue;
     const ev = await db.execute({ sql: "SELECT tool,quote FROM evidence WHERE lesson_id=? LIMIT 3", args: [l.id] });
-    console.log(`\n[${i}/${shown.length}] ${l.kind === "note" ? "NOTE: " : ""}${l.text}\n  ${l.signal === "explained" ? "you explained this" : l.signal}, ${l.sessions} session(s)`);
+    console.log(`\n[${i}/${shown.length}] ${l.kind === "note" ? "NOTE: " : ""}${l.text}\n  ${l.added_by === "agent" ? `Suggested by ${l.agent_name} for ${l.scope === "global" ? "every repo" : "this repo"}` : `${l.signal === "explained" ? "you explained this" : l.signal}, ${l.sessions} session(s)`}`);
     if (l.why) console.log(`  Why: ${l.why}`);
     for (const e of ev.rows) console.log(`  ${e.tool}: ${e.quote}`);
     await markShown(db, l.id);
@@ -158,6 +166,20 @@ export async function review(db: Client, repo: string | null, lessons?: Lesson[]
     if (defaultRoute(l).global && l.scope !== "global") global = !(await rl.question("  This looks like it applies to any repo. Make it global (Y/n)? ")).trim().toLowerCase().startsWith("n");
     const route = await chooseRoute(db, rl, l, explained);
     await decide(db, l.id, { status: "live", ...(text ? { text } : {}), news, ...(global !== undefined ? { global } : {}), alwaysOn: route.alwaysOn, triggers: route.triggers });
+  }
+  if (added.length) console.log(heading);
+  for (const item of added) {
+    const l = await getLesson(db, item.id);
+    if (!l || l.checked_at || l.status !== "live") continue;
+    console.log(`\n[${l.id.slice(0, 8)}] ${l.agent_name} · ${l.text}\n  Why: ${l.why}`);
+    for (const q of (await db.execute({ sql: "SELECT quote FROM evidence WHERE lesson_id=? ORDER BY seen_at DESC LIMIT 3", args: [l.id] })).rows) console.log(`  “${q.quote}”`);
+    const answer = (await rl.question("  (k)eep, (e)dit, (r)emove, (l)ater? ")).trim().toLowerCase();
+    if (answer.startsWith("k")) await reviewAdded(db, l.id, "check");
+    if (answer.startsWith("r")) await reviewAdded(db, l.id, "remove");
+    if (answer.startsWith("e")) {
+      const text = (await rl.question("  New wording: ")).trim();
+      if (text) await reviewAdded(db, l.id, "edit", text);
+    }
   }
   rl.close();
 }
