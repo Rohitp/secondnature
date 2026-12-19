@@ -7,18 +7,45 @@ import { ensureHome, isPaused, logRoots, settings } from "../config.js";
 const stampFile = () => join(ensureHome(), "last-auto.json");
 const lockFile = () => join(ensureHome(), "auto.lock");
 
-export function countLogs(): number {
+function sessionLogs() {
   const r = logRoots();
-  return globSync("*/*.jsonl", { cwd: r.claude }).length + globSync("**/rollout-*.jsonl", { cwd: r.codex }).length + globSync("*/agent-transcripts/**/*.jsonl", { cwd: r.cursor }).length
-    + globSync("{antigravity,antigravity-ide,antigravity-cli}/brain/*/.system_generated/logs/transcript.jsonl", { cwd: r.antigravity }).length;
+  const files = (cwd: string, pattern: string) => globSync(pattern, { cwd }).map(file => join(cwd, file));
+  return [
+    ...files(r.claude, "*/*.jsonl"),
+    ...files(r.codex, "**/rollout-*.jsonl"),
+    ...files(r.cursor, "*/agent-transcripts/**/*.jsonl"),
+    ...files(r.antigravity, "{antigravity,antigravity-ide,antigravity-cli}/brain/*/.system_generated/logs/transcript.jsonl"),
+  ];
 }
-/** Whether a scan is due: at most once a day, or after enough new sessions. */
+
+export const countLogs = () => sessionLogs().length;
+
+export function logChangesSince(at: number) {
+  let changed = 0, newest = at;
+  for (const file of sessionLogs()) {
+    // Tools may delete an old log between discovery and stat.
+    const stat = statSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.mtimeMs <= at) continue;
+    changed++;
+    newest = Math.max(newest, stat.mtimeMs);
+  }
+  return { changed, newest };
+}
+
+export function scanStalled() {
+  if (!existsSync(stampFile())) return null;
+  const { at } = JSON.parse(readFileSync(stampFile(), "utf8"));
+  const { changed, newest } = logChangesSince(at);
+  return newest - at > 6 * 3_600_000 ? { since: new Date(at).toISOString(), changed } : null;
+}
+
+/** Scan after enough sessions change, or when the daily fallback is due. */
 export function scanDue(now = Date.now()): boolean {
   const cfg = settings();
   if (!cfg.autoLearn || isPaused() || process.env.MUNINN_INTERNAL) return false;
   if (!existsSync(stampFile())) return true;
-  const { at, logs } = JSON.parse(readFileSync(stampFile(), "utf8"));
-  return now - at >= cfg.autoMinHours * 3_600_000 || countLogs() - logs >= cfg.autoMinNewSessions;
+  const { at } = JSON.parse(readFileSync(stampFile(), "utf8"));
+  return now - at >= cfg.autoMinHours * 3_600_000 || logChangesSince(at).changed >= cfg.autoMinNewSessions;
 }
 /** Whether a long, still-running session should start a scan: lessons shouldn't wait for a session that may last days. */
 export function longScanDue(transcriptBytes: number, now = Date.now()): boolean {

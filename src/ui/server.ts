@@ -10,7 +10,7 @@ import { homeData } from "../commands/home.js";
 import { adoptRepo } from "../repo/adopt.js";
 import { getPlan, planBranches, planFileOn, setPlanFile } from "../plan/plan.js";
 import { currentBranch } from "../handoff/handoff.js";
-import { scanRunning, startAutoScan } from "../commands/auto.js";
+import { scanRunning, scanStalled, startAutoScan } from "../commands/auto.js";
 import { getDial, recordFeedback, setDial } from "../store/dial.js";
 import { loadEmbedder, modelCached, type Embed } from "../embed/model.js";
 import { fillExplanations } from "../learn/explain.js";
@@ -408,7 +408,7 @@ const routes: Record<string, Handler> = {
   },
   "GET /api/version": async () => ({ boot: BOOT, page: pageHash() }),
   // Scans: when the last one finished, whether one is running, and "Check now".
-  "GET /api/scan": async (db) => ({ ai: aiState(), running: scanRunning(), needsModel: !modelCached(), lastLearn: String((await db.execute("SELECT value FROM meta WHERE key='last_learn'")).rows[0]?.value ?? "") || null }),
+  "GET /api/scan": async (db) => ({ ai: aiState(), running: scanRunning(), stalled: scanStalled(), needsModel: !modelCached(), lastLearn: String((await db.execute("SELECT value FROM meta WHERE key='last_learn'")).rows[0]?.value ?? "") || null }),
   // Out of AI usage: try again now (after topping up), or switch AI steps to the other client on this machine.
   "POST /api/ai-retry": async () => { clearAiOut(); return { ok: true }; },
   "POST /api/scan": async () => ({ started: startAutoScan({ force: true }), running: true }),

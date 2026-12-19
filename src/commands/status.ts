@@ -7,6 +7,7 @@ import { repoIdentity } from "../repo/identity.js";
 import { modelCached } from "../embed/model.js";
 import { openDb } from "../store/db.js";
 import { keywordsInUse } from "../store/lessons.js";
+import { scanStalled } from "./auto.js";
 import { EVENTS, codexPresent, installed } from "./install.js";
 
 const ago = (iso: string, now = Date.now()) => {
@@ -92,7 +93,11 @@ export async function status() {
   } else rows.push({ m: "need", name: "Your Claude", text: "couldn't find the claude command", why: "only things you said word for word more than once can become lessons", fix: "claude --version" });
   rows.push(modelCached() ? { m: "ok", name: "Model", text: "downloaded" } : { m: "need", name: "Model", text: "not downloaded yet, so sessions aren't read", fix: "muninn learn --all-repos" });
   const lastLearn = await meta("last_learn");
-  rows.push(lastLearn ? { m: "ok", name: "Sessions read", text: `${ago(lastLearn)} · again on its own after you work` } : { m: "need", name: "Sessions read", text: "never", fix: "muninn learn --all-repos" });
+  const stalled = scanStalled();
+  if (stalled) {
+    const since = new Date(stalled.since).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    rows.push({ m: "need", name: "Reading sessions", text: `muninn hasn't read your sessions since ${since}, though ${stalled.changed} changed since.`, fix: "muninn learn" });
+  } else rows.push(lastLearn ? { m: "ok", name: "Sessions read", text: `${ago(lastLearn)} · again on its own after you work` } : { m: "need", name: "Sessions read", text: "never", fix: "muninn learn --all-repos" });
   const { scheduleOn, scheduleSupported, EVERY_HOURS } = await import("./schedule.js");
   if (scheduleSupported()) rows.push(scheduleOn() ? { m: "ok", name: "Background check", text: `every ${EVERY_HOURS} hours` } : { m: "skip", name: "Background check", text: "off", why: "scans start only when a Claude Code or Codex session ends", fix: undefined });
   if (h.state === "paused") rows.unshift({ m: "need", name: "Paused", text: "agents aren't told anything", fix: "muninn resume" });
