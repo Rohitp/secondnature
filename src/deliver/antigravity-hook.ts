@@ -1,8 +1,11 @@
 import type { Client } from "@libsql/client";
 import { existsSync, mkdirSync, readFileSync, copyFileSync, writeFileSync } from "node:fs";
+import { isPaused } from "../config.js";
+import { ignoredRepos } from "../store/ignore.js";
+import { repoIdentity } from "../repo/identity.js";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { deliver } from "./hook.js";
+import { deliver, hookAnswers } from "./hook.js";
 
 /**
  * muninn in Antigravity's hooks (antigravity.google/docs/hooks), for what rules files can't do: speak up mid-run.
@@ -42,7 +45,13 @@ export async function antigravityHook(db: Client, event: string, input: AgInput)
     if (pending) await db.execute({ sql: "DELETE FROM meta WHERE key=?", args: [pendingKey(conv)] });
     // Keyword lessons for what you typed, once per conversation (deliver remembers what it sent).
     const told = input.lastUserInput ? await deliver(db, "antigravity", { hook_event_name: "UserPromptSubmit", session_id: conv, cwd, prompt: String(input.lastUserInput) }) : null;
-    const text = [pending, told].filter(Boolean).join("\n\n");
+    let answers = "";
+    if (!input.lastUserInput && !isPaused()) {
+      const repo = repoIdentity(cwd);
+      if (!repo || !(await ignoredRepos(db)).has(repo))
+        answers = await hookAnswers(db, { hook_event_name: "PreInvocation", session_id: conv, cwd }, repo);
+    }
+    const text = [pending, told, answers].filter(Boolean).join("\n\n");
     return text ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) : null;
   }
   return null;
