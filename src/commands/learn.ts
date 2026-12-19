@@ -2,7 +2,7 @@ import { createInterface } from "node:readline/promises";
 import { isPaused, settings } from "../config.js";
 import { loadEmbedder, modelCached, MODEL_SIZE, MODEL_SOURCE } from "../embed/model.js";
 import { learnRepo } from "../learn/pipeline.js";
-import { aiOut, aiOutWords, pickRunner, pickWriter, saveUsage } from "../learn/writer.js";
+import { writersWords, writerName, pickRunner, pickWriter, saveUsage } from "../learn/writer.js";
 import { fillExplanations } from "../learn/explain.js";
 import { latestHandoff, makeHandoff, needsHandoff } from "../handoff/handoff.js";
 import { scanLogs } from "../logs/discover.js";
@@ -38,6 +38,8 @@ export async function learn(opts: { allRepos?: boolean; auto?: boolean; noReview
   let waiting = 0;
   try { waiting = await learnInner({ ...opts, review: false }, here, notes); }
   finally { console.log = out; }
+  const notice = writersWords();
+  if (notice) out(notice);
   const db = await openDb();
   const where = here ? "AND repo_id=?" : ""; const args = here ? [here] : [];
   const made = (await db.execute({ sql: `SELECT coalesce(plain,text) t, sessions FROM lessons WHERE status='proposed' AND created_at>=? ${where} ORDER BY sessions DESC LIMIT 5`, args: [started, ...args] })).rows;
@@ -65,12 +67,12 @@ export async function mergeWaitingCommand(opts: { allRepos?: boolean; dryRun?: b
   const here = opts.allRepos ? null : repoIdentity(process.cwd());
   if (!opts.allRepos && !here) { console.error("This folder isn't in a git repo. Run it in one, or add --all-repos."); process.exitCode = 1; return; }
   const writer = pickWriter();
-  if (!writer) { console.error(aiOut() ? aiOutWords(aiOut()!) : "Merging needs your Claude Code or Codex, and neither was found."); process.exitCode = 1; return; }
+  if (!writer) { console.error(writersWords() ?? "Choose an AI writer in Settings before merging."); process.exitCode = 1; return; }
   if (!modelCached()) { console.error('The local search model isn\'t downloaded yet. Run "muninn learn" once first.'); process.exitCode = 1; return; }
   const db = await openDb(); const embed = await loadEmbedder();
   const { mergeWaiting, mergeReportLines } = await import("../learn/merge-waiting.js");
   const repos = here ? [here] : (await db.execute("SELECT DISTINCT repo_id FROM lessons WHERE status='proposed' AND repo_id IS NOT NULL ORDER BY repo_id")).rows.map((r) => String(r.repo_id));
-  console.log(`${opts.dryRun ? "Checking (nothing changes)" : "Merging"} waiting suggestions with your ${writer.name === "claude" ? "Claude Code" : "Codex"}…`);
+  console.log(`${opts.dryRun ? "Checking (nothing changes)" : "Merging"} waiting suggestions with ${writerName(writer.name)}…`);
   let merged = 0, checked = 0;
   for (const repo of repos) {
     const r = await mergeWaiting(db, repo, writer, embed, { dryRun: opts.dryRun });
@@ -95,8 +97,7 @@ async function learnInner(opts: { allRepos?: boolean; auto?: boolean; noReview?:
   if (!count) { if (!opts.auto) console.log("Nothing to learn from yet. Work with Claude Code, Codex, Cursor or Antigravity as usual: muninn reads each session on its own soon after it ends, and suggestions appear in muninn ui."); return 0; }
 
   const writer = pickWriter();
-  const out = aiOut();
-  if (!opts.auto) console.log(writer ? `Redacted excerpts will go to your ${writer.name === "claude" ? "Claude Code" : "Codex"} to write lessons.` : out ? `${aiOutWords(out)} This scan finds only things you said word for word more than once; the rest waits for a scan after that.` : "No Claude Code or Codex client found, so only repeated instructions can become lessons.");
+  if (!opts.auto) console.log(writersWords() ?? (writer ? `Redacted excerpts will go to ${writerName(writer.name)} to write lessons.` : "No AI writer is available, so only repeated instructions can become lessons."));
 
   if (!modelCached()) {
     if (opts.auto) return 0;

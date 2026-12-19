@@ -63,7 +63,7 @@ export async function pr(args: string[]) {
   const commits = run("git", ["log", "--format=%s", `${base}..HEAD`]).split("\n").filter(Boolean).slice(0, 40);
   if (!plan.goal && !plan.decisions.length && !handoffs.length) throw new Error(`muninn has no notes for the branch ${branch} yet: no plan and no session handoffs. They're written as you work on it.`);
   const runner = pickRunner("judge");
-  if (!runner) throw new Error("This needs the claude (or codex) command, which muninn couldn't find.");
+  if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
   const why = runner.run(whyPrompt({
     branch, goal: plan.goal?.text ?? null, decisions: plan.decisions.map((d) => d.text), done: plan.done.map((d) => d.text).slice(0, 20),
     open: plan.open.map((o) => o.text), handoffs, commits,

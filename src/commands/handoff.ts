@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { isPaused, settings } from "../config.js";
 import { syncCursor } from "../deliver/cursor.js";
 import { age, currentBranch, latestHandoff, makeHandoff } from "../handoff/handoff.js";
-import { aiOut, pickRunner, saveUsage } from "../learn/writer.js";
+import { aiOut, writersWords, pickRunner, saveUsage } from "../learn/writer.js";
 import { readAny } from "../logs/discover.js";
 import { eventLine, isOwnRun } from "../logs/types.js";
 import { repoIdentity } from "../repo/identity.js";
@@ -18,7 +18,7 @@ export async function handoff(args: string[]) {
     if (isOwnRun(s)) return;
     const runner = pickRunner("background");
     // Out of AI usage: no handoff now. The next scan after it's back writes handoffs for sessions that ended without one.
-    if (!runner || aiOut()?.provider === runner.name) return;
+    if (!runner || aiOut()) return;
     const db = await openDb();
     try {
       // A long session (or one already checkpointed) first gets its uncovered part folded in, piece by piece,
@@ -50,6 +50,8 @@ export async function handoff(args: string[]) {
   const branch = currentBranch(process.cwd()) ?? "unknown";
   const h = await latestHandoff(db, repo, branch, settings().handoffDays);
   if (!h) { console.log(`No handoff on ${branch} yet. One is written when a session on this branch ends.`); return; }
+  const notice = writersWords();
+  if (notice) console.log(notice);
   console.log(`${h.branch} · ${h.tool} · ${age(h.created_at)}\n${h.text}`);
 }
 

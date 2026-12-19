@@ -161,7 +161,7 @@ a.sn-lesson:hover{background:var(--band)}
 /* Connections */
 .sn-conn{display:grid;grid-template-columns:200px minmax(0,1fr) auto;gap:6px 24px;padding:14px 12px;border-bottom:1px solid var(--hairline);align-items:start}
 .sn-conn__state{font-size:15px}
-.sn-writer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:2px solid var(--ink)}
+.sn-writer{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:2px solid var(--ink)}
 .sn-writer>div{padding:12px;min-width:0}
 .sn-writer>div+div{border-left:1px solid var(--ink)}
 
@@ -286,6 +286,8 @@ textarea{display:block;width:100%;margin:8px 0}
 .sn-nav{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto}
 .sn-col,.sn-nav,.th-setting,.sn-conn>div{overflow-wrap:anywhere;min-width:0}
 .sn-row__side{white-space:normal}
+.sn-line.sn-fallback{background:transparent;border-top:0}
+#writers input{max-width:100%;box-sizing:border-box;padding:6px 8px;font:inherit;color:inherit;background:transparent;border:1px solid var(--ink)}
 .sn-line.compact{display:none}
 .sn-conn{grid-template-columns:180px minmax(0,1fr) minmax(0,270px)}
 .sn-notice__acts{max-width:100%}

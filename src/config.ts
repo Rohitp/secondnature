@@ -45,7 +45,11 @@ export const DEFAULTS = {
   /** Mid-task, tell a kept lesson whose word turns up in a failed command's output. */
   warnFails: true,
   /** Which of your tools writes lessons and answers: "claude", "codex", or "" for whichever is found. MUNINN_WRITER overrides. */
-  writer: "" as "" | "claude" | "codex",
+  writer: "" as "" | "claude" | "codex" | "api" | "none",
+  writers: [] as string[],
+  /** An empty provider means Anthropic, which can use the job's model. */
+  apiProvider: "" as "" | "anthropic" | "openai" | "openrouter",
+  apiModel: "",
 };
 export type Settings = typeof DEFAULTS;
 export function settings(): Settings {

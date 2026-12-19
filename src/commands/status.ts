@@ -2,7 +2,7 @@ import type { Client } from "@libsql/client";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { home, isPaused } from "../config.js";
+import { home, isPaused, settings } from "../config.js";
 import { repoIdentity } from "../repo/identity.js";
 import { modelCached } from "../embed/model.js";
 import { openDb } from "../store/db.js";
@@ -82,15 +82,14 @@ export async function status() {
     const t = await lastTold("codex");
     rows.push(!ch.length ? { m: "need", name: "Codex", text: "not connected", fix: "muninn install" } : t ? { m: "ok", name: "Codex", text: `working · last told ${when(t)}` } : { m: "skip", name: "Codex", text: "hooks added, not checked live yet", why: "Codex runs them only after you trust them in its /hooks" });
   }
-  // What writes lessons: the claude (or codex) command.
-  const { pickRunner, aiOut, aiOutWords } = await import("../learn/writer.js");
-  const runner = pickRunner("judge"); const aiPause = aiOut();
-  if (runner && aiPause?.provider === runner.name) rows.push({ m: "need", name: "Your Claude", text: aiOutWords(aiPause), why: `it said: "${aiPause.reason.slice(0, 120)}"`, fix: aiPause.kind === "auth" ? `${aiPause.provider === "codex" ? "codex login" : "claude auth login"}; then muninn learn to catch up` : "muninn learn (once it's back, to catch up)" });
-  else if (runner) {
-    const { spawnSync } = await import("node:child_process");
-    const v = spawnSync(runner.name, ["--version"], { encoding: "utf8", timeout: 4000 }).stdout?.trim().split(/\s/)[0];
-    rows.push({ m: "ok", name: "Your Claude", text: `${runner.name}${v ? ` ${v}` : ""}, writes your lessons` });
-  } else rows.push({ m: "need", name: "Your Claude", text: "couldn't find the claude command", why: "only things you said word for word more than once can become lessons", fix: "claude --version" });
+  const { writerState, writerNotice } = await import("../learn/writer.js");
+  const writers = writerState(), notice = writerNotice();
+  const active = writers.find(w => w.state === "in use");
+  const order = writers.map(w => w.label + " (" + w.state + ")").join(", ");
+  const off = (process.env.MUNINN_WRITER || settings().writer) === "none";
+  rows.push({ m: off ? "skip" : active ? "ok" : "need", name: "AI writer",
+    text: off ? "turned off" : [notice?.words, order + "."].filter(Boolean).join(" "),
+    ...(!active && !off ? { fix: notice ? "muninn learn once a writer is available" : "Choose a writer in muninn ui under Settings." } : {}) });
   rows.push(modelCached() ? { m: "ok", name: "Model", text: "downloaded" } : { m: "need", name: "Model", text: "not downloaded yet, so sessions aren't read", fix: "muninn learn --all-repos" });
   const lastLearn = await meta("last_learn");
   const stalled = scanStalled();
