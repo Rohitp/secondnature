@@ -2,6 +2,8 @@
    Reads Tracehare's tokens.css and bundle.css. Square corners, ruled lines, no shadows. */
 
 body{margin:0}
+/* Barlow joins "--" into one long dash, which changes commands like --watch. Draw every character as typed. */
+body,input,textarea,button{font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0,"dlig" 0}
 .sn-root{container-type:inline-size;container-name:sn;min-height:100vh;background:var(--paper);color:var(--ink)}
 .sn-app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
 .sn-col{min-width:0;display:flex;flex-direction:column}

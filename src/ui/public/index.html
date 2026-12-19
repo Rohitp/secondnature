@@ -329,7 +329,7 @@ function review() {
   if (l.payload) {
     body += `<h2 class="sn-card__tell">${esc(l.title)}</h2>${esc(l.why)} This can be undone.${l.files ? join(l.files, (f) => `<h3 class="th-mono">${esc(f.file)}</h3>${compare("<pre>" + esc(f.before ?? "File does not exist") + "</pre>", "<pre>" + esc(f.after ?? "File removed") + "</pre>")}`) : "<p>The file could not be read. Check the repo and reload Review.</p>"}`;
   } else {
-    body += `<h2 class="sn-card__tell">${t ? `${delta.added ? "This adds “" + esc(delta.added) + "” to" : "This shortens"} your lesson “${esc(t.text.length > 45 ? t.text.slice(0, 43).replace(/ [^ ]*$/, "") + "…" : t.text.replace(/\.$/, ""))}”, kept on ${kept(t)}.` : esc(l.after)}</h2>
+    body += `<h2 class="sn-card__tell">${t ? `${delta.added ? "This adds “" + esc(delta.added.length > 70 ? delta.added.slice(0, 68).replace(/ [^ ]*$/, "") + "…" : delta.added) + "” to" : "This shortens"} your lesson “${esc(t.text.length > 45 ? t.text.slice(0, 43).replace(/ [^ ]*$/, "") + "…" : t.text.replace(/\.$/, ""))}”, kept on ${kept(t)}.` : esc(l.after)}</h2>
  <div class="sn-card__say">${t ? "<b>What agents will be told:</b> the lesson below, with the new part.<br>" : ""}<b>When:</b> ${word(how.route)}${how.keywords.length ? " (“" + esc(how.keywords.join("”, “")) + "”)" : ""}, in ${how.global ? "every repo" : short((t || l).repo_id)}.<br>
  <b>Why:</b> ${l.edit ? esc(l.edit.why || l.origin) + (sessions ? " Seen in " + count(sessions, "session") + "." : "") : why(l)}</div>`;
     if (t)
