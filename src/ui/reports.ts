@@ -49,14 +49,15 @@ export async function savedProof(db: Client, repo: string | null): Promise<Proof
 }
 let starts: Promise<{ repo: string | null; start: string }[]> | undefined;
 
-type Entry = { compute: () => Promise<unknown>; result?: Promise<unknown>; at: number };
+type Entry = { compute: () => Promise<unknown>; result?: Promise<unknown>; next?: Promise<unknown>; at: number };
 const caches = new WeakMap<Client, { stamp: string; revision: string; entries: Map<string, Entry> }>();
-function refresh(entry: Entry) {
-  entry.at = Infinity;
-  const result = entry.result = entry.compute();
-  result.then(() => { if (result === entry.result) entry.at = Date.now(); },
-    () => { if (result === entry.result) entry.result = undefined; });
-  return result;
+/** Work the report out again. With keep, the last result is still given out until the new one is ready. */
+function refresh(entry: Entry, keep = false) {
+  const next = entry.next = entry.compute();
+  if (!keep || !entry.result) entry.result = next;
+  next.then(() => { if (entry.next === next) { entry.result = next; entry.next = undefined; entry.at = Date.now(); } },
+    () => { if (entry.next === next) { entry.next = undefined; if (entry.result === next) entry.result = undefined; } });
+  return entry.result;
 }
 export async function checkScan(db: Client, force = false) {
   const { rows } = await db.execute("SELECT key,value FROM meta WHERE key IN ('last_learn','lesson_revision')");
@@ -65,10 +66,13 @@ export async function checkScan(db: Client, force = false) {
   const cache = caches.get(db);
   if (!cache) caches.set(db, { stamp, revision, entries: new Map() });
   else if (force || cache.stamp !== stamp || cache.revision !== revision) {
+    // A finished scan only adds sessions, so keep showing the last result while the logs are read again (about 15 s).
+    // A lesson change must not show the old verdict, and judging again with the sessions already read is quick.
+    const scanOnly = !force && cache.revision === revision;
     if (cache.stamp !== stamp) { reader?.stop(); starts = undefined; }
     cache.stamp = stamp;
     cache.revision = revision;
-    for (const entry of cache.entries.values()) refresh(entry);
+    for (const entry of cache.entries.values()) refresh(entry, scanOnly);
   }
 }
 export function cachedReport(name: string, handler: Handler): Handler {
@@ -83,6 +87,8 @@ export function cachedReport(name: string, handler: Handler): Handler {
       entry = { compute: () => handler(db, args, {}), at: 0 };
       entries.set(key, entry);
     }
-    return !entry.result || Date.now() - entry.at > 300_000 ? refresh(entry) : entry.result;
+    if (!entry.result) return refresh(entry);
+    if (Date.now() - entry.at > 300_000 && !entry.next) refresh(entry, true);
+    return entry.result;
   };
 }

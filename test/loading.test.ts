@@ -125,7 +125,12 @@ it("shares warm results and invalidates them on a decision and a completed scan"
     expect(await impact()).toMatchObject({lessons:[{text:"Edited words"}]});
     await db.execute("INSERT OR REPLACE INTO meta VALUES ('last_learn','later')");
     await db.execute("UPDATE lessons SET status='retired'");
-    expect(await impact()).toMatchObject({lessons:[]});
+    const retired = await impact();
+    expect(retired).toMatchObject({lessons:[]});
+    // A scan alone keeps giving the last result while the logs are read again, then swaps in the new one.
+    await db.execute("INSERT OR REPLACE INTO meta VALUES ('last_learn','even later')");
+    expect(await impact()).toBe(retired);
+    await vi.waitFor(async () => expect(await impact()).not.toBe(retired));
   } finally { db.close(); }
 });
 
