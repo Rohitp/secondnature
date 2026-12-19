@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -319,6 +320,22 @@ async function neverScanned(cwd: unknown): Promise<boolean> {
   return !(await db.execute({ sql: "SELECT 1 FROM meta WHERE key=? UNION ALL SELECT 1 FROM lessons WHERE repo_id=? LIMIT 1", args: [`scanned:${repo}`, repo] })).rows.length;
 }
 
+/** The end-of-work reminder to record decisions, unless muninn is paused, quiet or left out of this repo. */
+async function recordNudge(client: string, input: Record<string, unknown>): Promise<string | null> {
+  // Codex rejects added context on Stop (only a "block" that forces another turn), so only Claude Code is asked.
+  if (client !== "claude-code" || isPaused() || typeof input.cwd !== "string") return null;
+  const [{ openDb }, { repoIdentity }, { ignoredRepos }, { getDial }, { endNudge }, { fromCursor }] = await Promise.all([import("./store/db.js"), import("./repo/identity.js"), import("./store/ignore.js"), import("./store/dial.js"), import("./deliver/record-nudge.js"), import("./deliver/hook.js")]);
+  if (fromCursor(input)) return null;
+  const repo = repoIdentity(input.cwd);
+  if (!repo) return null;
+  const db = await openDb({ lockWaitMs: 100 });
+  if ((await ignoredRepos(db)).has(repo) || (await getDial(db, repo)) === "quiet") return null;
+  const text = await endNudge(db, input as Parameters<typeof endNudge>[1]);
+  // Logged like everything else muninn tells an agent, so the page can show it.
+  if (text) await db.execute({ sql: "INSERT INTO deliveries (id,ts,tool,session,event,source,lesson_id,outcome,tokens,repo,kind) VALUES (?,?,?,?,?,NULL,NULL,'sent',?,?,'note')", args: [randomUUID(), new Date().toISOString(), client, String(input.session_id ?? ""), String(input.hook_event_name ?? ""), Math.ceil(text.length / 4), repo] });
+  return text;
+}
+
 /** Hook failures must never interrupt the agent, so every path exits 0, and the client's own timeout is the hard stop. */
 async function runHook(client: string, agEvent?: string) {
   const errors = (e: unknown) => { try { appendFileSync(join(ensureHome(), "hook-errors.log"), `${new Date().toISOString()} ${client} ${e instanceof Error ? e.message : String(e)}\n`); } catch { /* nothing else to do */ } };
@@ -351,6 +368,12 @@ async function runHook(client: string, agEvent?: string) {
       return;
     }
     // Claude finished a reply, or is about to compact: if the session has grown enough, update the plan in the background.
+    // An agent finished its work: once, if it changed files and recorded nothing, ask whether it decided anything later agents need.
+    if (event === "Stop" || event === "SubagentStop") {
+      const nudge = await recordNudge(client, input).catch((e) => { errors(e); return null; });
+      if (nudge) process.stdout.write((await import("./deliver/hook.js")).hookOutput(event, nudge));
+      if (event === "SubagentStop") return;
+    }
     if (event === "Stop" || event === "PreCompact") {
       const t = typeof input.transcript_path === "string" ? input.transcript_path : "";
       if (!t || !existsSync(t) || typeof input.session_id !== "string") return;

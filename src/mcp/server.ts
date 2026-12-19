@@ -16,6 +16,7 @@ import { ensureRepo } from "../store/lessons.js";
 import { addLesson } from "../store/agent-lessons.js";
 import { decisions, kinds, record } from "../store/records.js";
 import { recordQuery, toolFromClient } from "../store/queries.js";
+import { RECORD_LINES } from "../deliver/record-nudge.js";
 
 /**
  * muninn as an MCP server, so you can ask about your own work from any chat with Claude (the desktop app,
@@ -92,8 +93,8 @@ export const TOOLS = [
     annotations: READ,
   },
   {
-    name: "record", title: "Record what later agents need to know",
-    description: "Use this when a decision is made, the engineer corrects something, something breaks and you find why, or the engineer answers a question. Record what later agents on this branch need to know and why. Use repo scope for all branches.",
+    name: "record_decision", title: "Record a decision or correction for later agents",
+    description: "Call this when you chose between two approaches, the engineer corrected you, you found why something broke, or the engineer answered a question: one sentence on what and why, so later agents on this branch don't undo it or ask again. Use repo scope for every branch. For a rule the engineer states for good, use add_lesson instead.",
     inputSchema: { type: "object", properties: {
       kind: { type: "string", enum: kinds }, text: { type: "string" }, why: { type: "string" },
       who: { type: "string", description: "Your name or role." }, quote: { type: "string", description: "The engineer's exact words, if any." },
@@ -104,7 +105,9 @@ export const TOOLS = [
   },
   ...["add_lesson", "suggest_lesson"].map(name => ({
     name, title: name === "add_lesson" ? "Add a lesson" : "Suggest a lesson",
-    description: "Use this for a lasting rule or correction. Write an instruction to a future agent and say why. Quote only the engineer's own words, never your inference. Muninn decides whether agents can use it now or the engineer needs to review it first.",
+    description: name === "add_lesson"
+      ? "Call this when the engineer states a rule (\"always…\", \"never…\", \"from now on…\", \"don't…\") or corrects how things are done here: write it as an instruction to a future agent, say why, and put the engineer's exact words in quote, never your inference. muninn tells you whether agents get it now or the engineer reviews it first."
+      : "Call this when the engineer asks you to remember something, or you notice a rule worth keeping that they didn't state outright: it waits for the engineer's review before any agent is told it.",
     inputSchema: { type: "object", properties: {
       text: { type: "string" }, why: { type: "string" }, quote: { type: "string" },
       when: { type: "string", enum: ["every_session", "keyword", "searched"] },
@@ -130,7 +133,7 @@ export const TOOLS = [
   {
     name: "review_lesson",
     title: "Keep, dismiss or fold in a suggested lesson",
-    description: "Keep or dismiss a lesson waiting for the engineer's review, or an edit to a kept lesson (keep applies the new wording), by the id list_lessons shows, or add it to the older lesson list_lessons says it is close to. Only when the engineer has said, in this chat, to do that to that specific lesson: never on your own judgement, and never for several lessons from one general instruction. Keeping makes agents be told it, with muninn's usual choice of when (every session, or on a keyword). add_to_older retires the suggestion and changes the older lesson, which keeps where it's told: if that lesson is told in every repo, the change reaches every repo, so say so and agree its new wording with the engineer first.",
+    description: "Call this only when the engineer has said, in this chat, to keep, dismiss or fold in that specific lesson: never on your own judgement, and never for several lessons from one general instruction. It keeps or dismisses a lesson waiting for the engineer's review, or an edit to a kept lesson (keep applies the new wording), by the id list_lessons shows, or adds it to the older lesson list_lessons says it is close to. Keeping makes agents be told it, with muninn's usual choice of when (every session, or on a keyword). add_to_older retires the suggestion and changes the older lesson, which keeps where it's told: if that lesson is told in every repo, the change reaches every repo, so say so and agree its new wording with the engineer first.",
     inputSchema: { type: "object", properties: {
       id: { type: "string", description: "The lesson's id or its first 8 characters, as list_lessons shows it." },
       action: { type: "string", enum: ["keep", "dismiss", "add_to_older"] },
@@ -153,15 +156,18 @@ export const TOOLS = [
   })),
 ] as const;
 
-/** Sent once when a chat connects; clients that show it put it in the agent's instructions. */
+/**
+ * Sent once when a chat connects; clients that show it put it in the agent's instructions. Codex shows only about
+ * the first 240 characters until the agent opens muninn's tools, so the first line names the moments to record.
+ */
 export const MCP_INSTRUCTIONS = [
-  "muninn keeps the engineer's coding history that git and the code don't: past coding-agent conversations, the lessons they kept for agents, branch plans and their decisions, and runs where agents worked together. It's local and answers in under a second, so check it rather than guess.",
+  "muninn is the engineer's coding memory, shared by every agent. You chose between approaches or were corrected: record_decision. The engineer states a rule: add_lesson. Earlier work comes up: search_history.",
+  "It keeps what git and the code don't: past agent conversations, kept lessons, branch plans and their decisions. It's local and answers in under a second, so check it rather than guess.",
   "- Starting on a branch, or after the conversation was compressed: where_left_off, then get_plan.",
   "- The engineer refers to earlier work (\"last time\", \"we decided\", \"why did we\"), or you're about to retry a fix that may have failed before: search_history, then open_results for the matches you need.",
   "- Unsure how the engineer wants something done: list_lessons.",
   "- About to undo something decided on purpose: get_related.",
-  "- When a decision, correction, cause of a failure or answer matters to later agents on this branch, save it with record.",
-  "- For a lasting rule, use add_lesson. Quote the engineer exactly if they stated it. Muninn tells you whether it applies now or waits for review.",
+  ...RECORD_LINES.map((l) => `- ${l}`),
   "- Working from the plan: plan_note when you start a step, finish one or get stuck, one plain sentence each. Running other agents (sessions you started, subagents, workflows): also when each one starts, finishes, is blocked or needs the engineer. The engineer reads these in the plan, and done notes update its next steps.",
 ].join("\n");
 type Args = Record<string, unknown>;
@@ -216,7 +222,10 @@ async function lookUp(db: Client, id: string): Promise<string | null> {
   }
   return null;
 }
+/** Old tool names still accepted, from agents whose session started before a rename. They aren't listed. */
+export const ALIASES: Record<string, string> = { record: "record_decision" };
 export async function callTool(db: Client, name: string, a: Args, embed: () => Promise<Embed | null>, found: Found = [], tool = "agent"): Promise<string> {
+  name = ALIASES[name] ?? name;
   if (name === "list_repos") {
     const rows = (await db.execute("SELECT r.id, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='live') kept, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='proposed') waiting, (SELECT count(DISTINCT session) FROM chunks c WHERE c.repo_id=r.id AND c.tool!='plan') sessions FROM repos r ORDER BY r.id")).rows;
     for (const r of rows) found.push({ kind: "repo", id: String(r.id) });
@@ -258,11 +267,11 @@ export async function callTool(db: Client, name: string, a: Args, embed: () => P
     if (here) await ensureRepo(db, repo, process.cwd());
     return taskAction(db, name, repo, branch, session || serverSession, here ? basename(process.cwd()) : null, a);
   }
-  if (["record", "add_lesson", "suggest_lesson", "plan_note"].includes(name) && repo && !a.repo) await ensureRepo(db, repo, process.cwd());
-  if (name === "record" || name === "get_plan") {
+  if (["record_decision", "add_lesson", "suggest_lesson", "plan_note"].includes(name) && repo && !a.repo) await ensureRepo(db, repo, process.cwd());
+  if (name === "record_decision" || name === "get_plan") {
     if (!repo) throw new Error("Say which repo: the chat isn't running inside one.");
     const branch = typeof a.branch === "string" && a.branch ? a.branch : (currentBranch(process.cwd()) && repoIdentity(process.cwd()) === repo ? currentBranch(process.cwd())! : "main");
-    if (name === "record") {
+    if (name === "record_decision") {
       const message = await record(db, repo, branch, a, tool, session);
       found.push({ kind: "plan", id: `${repo}#${branch}` });
       return message;
@@ -469,7 +478,7 @@ export async function serveMcp() {
       } else if (m.method === "ping") reply({});
       else if (m.method === "tools/list") reply({ tools: TOOLS });
       else if (m.method === "tools/call") {
-        const name = String(m.params?.name), args = (m.params?.arguments ?? {}) as Args, found: Found = [], t0 = Date.now();
+        const name = ALIASES[String(m.params?.name)] ?? String(m.params?.name), args = (m.params?.arguments ?? {}) as Args, found: Found = [], t0 = Date.now();
         let answer: string;
         try { answer = await callTool(db, name, args, embed, found, client); reply({ content: [{ type: "text", text: answer }] }); }
         catch (e) { answer = `Error: ${e instanceof Error ? e.message : String(e)}`; reply({ content: [{ type: "text", text: answer.slice(7) }], isError: true }); }

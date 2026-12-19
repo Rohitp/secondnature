@@ -12,7 +12,7 @@ const verbs: Record<string, string> = {
   list_lessons: "looked up lessons", get_related: "looked up related work", related: "looked up related work",
   open_results: "opened search matches", get_runs: "looked up earlier runs", list_repos: "checked which repos muninn reads",
   get_week: "read the weekly report", get_plan: "read the branch plan", where_left_off: "read where the last session left off",
-  plan_note: "posted a progress note", record: "recorded a note", suggest_lesson: "suggested a lesson",
+  plan_note: "posted a progress note", record_decision: "recorded a decision", record: "recorded a note", suggest_lesson: "suggested a lesson",
   review_lesson: "reviewed a lesson", add_lesson: "added a lesson", check_answers: "checked for an answer",
   claim_task: "asked to claim a task", task_note: "posted a task note", finish_task: "reported a task finished", release_task: "asked to release a task",
 };
