@@ -23,7 +23,7 @@ export async function reportData(db: Client, repo: string | null, sessions?: Ses
   const anyTrim = (await db.execute({ sql: `SELECT 1 FROM proposals WHERE kind='trim' AND status='applied' ${repo ? "AND repo_id=?" : ""} LIMIT 1`, args: repo ? [repo] : [] })).rows.length > 0;
   const fixes = anyTrim ? await (await import("../learn/savings.js")).fixSavings(db, repo, sessions ?? (await import("../logs/discover.js")).scanLogs().sessions) : [];
   const where = repo ? "AND (l.repo_id=? OR l.scope='global')" : "";
-  const lessons = (await db.execute({ sql: `SELECT l.id,l.text,l.kind,l.signal,l.repo_id,coalesce(l.reviewed_at,l.created_at) kept,l.always_on,(SELECT group_concat(pattern, ', ') FROM triggers t WHERE t.lesson_id=l.id) kw FROM lessons l WHERE l.status='live' ${where} ORDER BY kept DESC`, args: repo ? [repo] : [] })).rows;
+  const lessons = (await db.execute({ sql: `SELECT l.id,l.text,l.kind,l.signal,l.repo_id,coalesce(l.reviewed_at,l.created_at) kept,l.always_on,(SELECT group_concat(pattern, ', ') FROM triggers t WHERE t.lesson_id=l.id) kw FROM lessons l WHERE l.status='live' AND (l.added_by IS NOT 'agent' OR l.checked_at IS NOT NULL) ${where} ORDER BY kept DESC`, args: repo ? [repo] : [] })).rows;
   // A tool gets lessons if muninn's hook runs there, whether or not anything matched.
   const toolsWithDelivery = new Set((await db.execute("SELECT DISTINCT tool FROM deliveries WHERE outcome NOT IN ('unsupported_client')")).rows.map((r) => String(r.tool)));
   const cursorOn = String((await db.execute("SELECT value FROM meta WHERE key='cursor_repos'")).rows[0]?.value ?? "[]");

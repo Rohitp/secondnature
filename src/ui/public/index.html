@@ -179,9 +179,14 @@ function notice(a, stalled) {
 function summary() {
   const c = data.impact.counts,
     n = c.worked + c.came_back + c.too_early;
-  return n
-    ? `You kept ${n}. ${c.worked} stopped the problem they were kept for. ${c.came_back} came back.${c.too_early ? ` For ${c.too_early}, muninn can't tell yet. There aren't enough sessions to check.` : ""}`
+  const pending = data.impact.unchecked;
+  const result = n
+    ? `You kept ${count(n, "lesson")}. ${c.worked} stopped the problem they were kept for. ${c.came_back} came back.${c.too_early ? ` For ${c.too_early}, muninn can't tell yet. There aren't enough sessions to check.` : ""}`
     : "No lessons kept yet.";
+  if (!pending) return result;
+  return result + (pending === 1
+    ? ` 1 more lesson was ${word("added")} and waits for you to check it.`
+    : ` ${pending} more lessons were ${word("added")} and wait for you to check them.`);
 }
 function age(at) {
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 60000));
@@ -204,7 +209,46 @@ const working = (ws) =>
       page === "home" ? "agents" : "",
     ),
   ) || "No agents working right now.";
-function home() {
+function gotWrongForm(container, { session, step }) {
+  container.innerHTML = '<button type="button" class="th-btn th-btn--quiet">The agent got this wrong</button>';
+  const open = container.querySelector("button");
+  open.onclick = () => {
+    container.innerHTML = `<form class="sn-answer">
+      <label><span class="th-cap">What should it have done?</span>
+      <textarea required maxlength="1000" placeholder="For example: read the error before running the tests again"></textarea></label>
+      <div><button class="th-btn th-btn--outline">Send it to review</button>
+      <button type="button" class="th-btn th-btn--quiet">Cancel</button></div></form>`;
+    const form = container.querySelector("form"), field = form.querySelector("textarea");
+    field.focus();
+    field.oninput = () => field.setCustomValidity("");
+    form.querySelector('[type="button"]').onclick = () => {
+      container.replaceChildren(open);
+      open.focus();
+    };
+    form.onsubmit = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const text = field.value.trim();
+      if (!text) {
+        field.setCustomValidity("What should it have done?");
+        return field.reportValidity();
+      }
+      perform(async () => {
+        const buttons = form.querySelectorAll("button");
+        buttons.forEach(b => b.disabled = true);
+        try {
+          const result = await post(path("sessions", session, "wrong"), { text, step });
+          if (!container.isConnected) return;
+          container.innerHTML = '<div class="sn-toast" role="status">Sent to review. It&#39;s first in the queue.</div>';
+          queue = [{ id: result.lessonId, youSaidThis: true }, ...queue].slice(0, 5);
+          shell();
+          if (page === "home") main.querySelector(".sn-next").outerHTML = homeNext();
+        } finally { buttons.forEach(b => b.disabled = false); }
+      });
+    };
+  };
+}
+function homeNext() {
   const w = waiting()[0],
     n = reviewCount(),
     next = [
@@ -212,16 +256,21 @@ function home() {
       data.added.length && count(data.added.length, "lesson") + " added by agents to check",
     ].filter(Boolean).join(" and ") + ".";
   return (
-    `<section class="sn-next"><div><div class="th-cap">Next${w ? " · waiting for you" : ""}</div><h1 class="sn-next__say">${w ? esc(w.doing) : n ? next : "Nothing needs you."}</h1><p>${w ? esc(w.name) + " · " + short(w.repo || id) + " · " + esc(w.branch) : n ? data.added.length ? "Agents already get the lessons they added." : "Best first. Agents are told nothing new until you keep it." : "New suggestions will show here."}</p></div><div class="sn-next__acts">${w ? btn("copy", "Copy", "", w.doing) + link("agents", "See all agents", "th-btn th-btn--outline") : n ? link("review", data.added.length ? "Open Review" : "Review the suggestions", "th-btn") : ""}</div>${w && n ? link("review", "After that, " + next) : ""}</section>` +
+    `<section class="sn-next"><div><div class="th-cap">Next${w ? " · waiting for you" : ""}</div><h1 class="sn-next__say">${w ? esc(w.doing) : n ? next : "Nothing needs you."}</h1><p>${w ? esc(w.name) + " · " + short(w.repo || id) + " · " + esc(w.branch) : n ? data.added.length ? "Agents already get the lessons they added." : "Best first. Agents are told nothing new until you keep it." : "New suggestions will show here."}</p></div><div class="sn-next__acts">${w ? btn("copy", "Copy", "", w.doing) + link("agents", "See all agents", "th-btn th-btn--outline") : n ? link("review", data.added.length ? "Open Review" : "Review the suggestions", "th-btn") : ""}</div>${w && n ? link("review", "After that, " + next) : ""}</section>`
+  );
+}
+function home() {
+  const w = waiting()[0];
+  return (
+    homeNext() +
     sec("Agents right now", working(data.working), w ? "" : link("agents", "See all agents")) +
     sec(
       "Recent sessions",
       join(data.recent, (s) =>
         row(
-          esc(s.role) + " · " + esc(s.title || s.task || s.branch || "Session"),
-          mark(s.tool) + " · " + short(s.repo) + " · " + date(s.ended_at, true),
-          count(s.told, "lesson") + " told",
-          path("run", s.run),
+          link(path("run", s.run), esc(s.role) + ": " + esc(s.summary)),
+          `<span class="sn-meta"><span>${date(s.ended_at, true)}</span>${mark(s.tool)}<span>${short(s.repo)}</span><span>told ${count(s.told, "lesson")}</span></span>`,
+          `<div data-wrong="${esc(s.id)}"></div>`,
         ),
       ) || "No sessions read yet. Run <code>muninn learn</code> to read your sessions.",
     ) +
@@ -389,7 +438,9 @@ function review() {
   const action = (k, label, style = "outline") =>
     btn(k, label + ' <span class="th-kbd">' + k.toUpperCase() + "</span>", style);
   const separate = separateWords(l, delta);
-  let body = `<div class="sn-card__kind">${tag(kind(l), "outline")}${sessions ? count(sessions, "session") + " said this." + (sessions > 1 ? " Shown as one suggestion." : "") : ""} ${ai}</div>`;
+  const attribution = l.youSaidThis ? tag("You said this", "soft")
+    : (sessions ? count(sessions, "session") + " said this." + (sessions > 1 ? " Shown as one suggestion." : "") : "") + ai;
+  let body = `<div class="sn-card__kind">${tag(kind(l), "outline")}${attribution}</div>`;
   if (l.payload) {
     body += `<h2 class="sn-card__tell">${esc(l.title)}</h2>${esc(l.why)} This can be undone.${l.files ? join(l.files, (f) => `<h3 class="th-mono">${esc(f.file)}</h3>${compare("<pre>" + esc(f.before ?? "File does not exist") + "</pre>", "<pre>" + esc(f.after ?? "File removed") + "</pre>")}`) : "<p>The file could not be read. Check the repo and reload Review.</p>"}`;
   } else {
@@ -506,6 +557,7 @@ async function drawReview() {
 function result(l) {
   const p = data.impact.lessons.find((x) => x.id === l.id);
   if (l.off) return "Agents are no longer told this lesson.";
+  if (l.added_by === "agent" && !l.checked_at) return "Waiting for you to check this lesson.";
   if (!p) return "Can’t tell yet. No report is available.";
   const title =
     p.outcome === "worked"
@@ -521,7 +573,7 @@ function lessons() {
   const list = data.lessons;
   let html =
     head("Lessons", "What your agents are told, when, and whether it stopped the problem.") +
-    `<p class="sn-card__tell">${summary()}</p>`;
+    `<div class="sn-card__tell">${summary()}</div>`;
   for (const k of ["always", "keyword", "none", "file"]) {
     const group = k === "file" ? data.applied : list.filter((l) => route(l) === k);
     if (group.length)
@@ -565,7 +617,7 @@ function lesson() {
     '</p><div class="th-cap">Lesson · ' +
     scope(l) +
     " " +
-    ai +
+    (l.youSaidThis ? tag("You said this", "soft") : ai) +
     "</div>" +
     head(esc(l.text)) +
     (l.added ? `<div class="sn-meta">${addedTags(l, true)} ${byline(l.agent_name, l.added)}</div>` : "") +
@@ -1029,6 +1081,7 @@ async function load() {
   queue = [...data.suggestions, ...data.proposals.waiting]
     .sort(
       (a, b) =>
+        Number(!!b.youSaidThis) - Number(!!a.youSaidThis) ||
         Number(!!b.edit) - Number(!!a.edit) ||
         (b.sessions || b.evidence.length) - (a.sessions || a.evidence.length) ||
         Number(!!b.evidence.length) - Number(!!a.evidence.length) ||
@@ -1038,6 +1091,7 @@ async function load() {
   shell();
   if (page === "review") await drawReview();
   else main.innerHTML = views[page]();
+  for (const el of main.querySelectorAll("[data-wrong]")) gotWrongForm(el, { session: el.dataset.wrong });
   if (page === "ask") $("form input").focus({ preventScroll: true });
   scrollTo(0, 0);
 }
@@ -1213,7 +1267,7 @@ setInterval(async () => {
     busy ||
     !data.settings ||
     !["home", "agents", "connections"].includes(page) ||
-    $("details[open]")
+    $("details[open], form.sn-answer")
   )
     return;
   const token = epoch;

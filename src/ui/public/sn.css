@@ -137,6 +137,7 @@ a.sn-lesson:hover{background:var(--band)}
 .sn-busy::after{content:"";position:absolute;left:-40%;width:40%;height:100%;background:var(--changed);animation:sn-run 1600ms linear infinite}
 @keyframes sn-run{to{left:100%}}
 @media (prefers-reduced-motion:reduce){.sn-busy::after{animation:none;left:0;width:100%}}
+.sn-row__side:has([data-wrong] form){grid-column:1/-1;text-align:left;max-width:560px}
 .sn-answer{margin-top:10px;display:flex;flex-direction:column;gap:8px}
 .sn-answer textarea{min-height:64px;border:2px solid var(--ink);background:var(--paper);color:var(--ink);font:inherit;font-size:15px;padding:8px;border-radius:0;resize:vertical}
 

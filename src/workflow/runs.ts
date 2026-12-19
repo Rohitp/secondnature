@@ -323,10 +323,10 @@ export async function saveRuns(db: Client, runs: Run[]) {
   for (const r of runs) await db.execute({ sql: "INSERT OR REPLACE INTO runs (id,repo_id,started_at,ended_at,team,data) VALUES (?,?,?,?,?,?)", args: [r.id, r.repo_id, r.started_at, r.ended_at, r.team ? 1 : 0, JSON.stringify(r)] });
 }
 /** Recent runs, newest first. Takes a repo (null for all repos) or options. */
-export async function listRuns(db: Client, o: { repo?: string | null; teamOnly?: boolean; limit?: number } | string | null = {}): Promise<Run[]> {
+export async function listRuns(db: Client, o: { repo?: string | null; teamOnly?: boolean; limit?: number; byEnd?: boolean } | string | null = {}): Promise<Run[]> {
   const opts = typeof o === "string" || o === null ? { repo: o } : o;
   const where = [opts.repo ? "repo_id=?" : "1", opts.teamOnly ? "team=1" : "1"].join(" AND ");
-  const rows = (await db.execute({ sql: `SELECT data FROM runs WHERE ${where} ORDER BY started_at DESC LIMIT ?`, args: [...(opts.repo ? [opts.repo] : []), opts.limit ?? 50] })).rows;
+  const rows = (await db.execute({ sql: `SELECT data FROM runs WHERE ${where} ORDER BY ${opts.byEnd ? "ended_at" : "started_at"} DESC LIMIT ?`, args: [...(opts.repo ? [opts.repo] : []), opts.limit ?? 50] })).rows;
   return rows.map((r) => JSON.parse(String(r.data)) as Run);
 }
 
