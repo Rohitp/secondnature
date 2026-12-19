@@ -55,7 +55,7 @@ const matched = (n: number) => (n === 1 ? "1 matched a lesson you already have" 
 export function repoBlock(r: RepoReport): string[] {
   const added = r.newLessons + (r.review?.added ?? 0);
   const lines = [`${repoLabel(r.repo)} (${plural(r.sessions, "session")}): ${added ? `${plural(added, "new suggestion")}, waiting in muninn ui.` : "nothing new."}`];
-  if (r.moments) lines.push(`  Spotted ${plural(r.moments, "moment")}: ${list([matched(r.known), `${r.newLessons} new`, r.noise ? `${r.noise} judged noise by your Claude` : ""].filter(Boolean))}.`);
+  if (r.moments) lines.push(`  Spotted ${plural(r.moments, "moment")}: ${list([matched(r.known), `${r.newLessons} new`, r.noise ? `${r.noise} judged noise by the LLM` : ""].filter(Boolean))}.`);
   if (r.review?.calls) lines.push(`  Read ${plural(r.review.calls, "part")} of ${plural(r.review.sessions, "long session")}: ${plural(r.review.added, "new suggestion")}${r.review.known ? `, ${matched(r.review.known)}` : ""}.`);
   if (r.sessions < r.minSessions) lines.push(`  Only ${plural(r.sessions, "session")} so far. Something you say again counts once it's in ${r.minSessions} sessions.`);
   for (const n of r.notes) lines.push(`  ${n}`);

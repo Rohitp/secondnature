@@ -43,7 +43,7 @@ export async function branchDetails(db: Client, repo: string, branch: string) {
   const plan = await getPlan(db,repo,branch);
   const notes = await query("SELECT * FROM plan_notes WHERE repo_id=? AND branch=? ORDER BY at DESC");
   const handoffs = await query("SELECT * FROM handoffs WHERE repo_id=? AND branch=? ORDER BY created_at DESC");
-  const authors = await query(`SELECT session,who,tool FROM records
+  const authors = await query(`SELECT session,CASE WHEN kind='correction' AND who='engineer' THEN 'You' ELSE who END who,tool FROM records
     WHERE repo_id=? AND branch=? AND session IS NOT NULL AND removed_at IS NULL ORDER BY created_at DESC`);
   const rows = await query(`SELECT data FROM runs WHERE repo_id=? AND EXISTS (
     SELECT 1 FROM json_each(data,'$.sessions') WHERE json_extract(value,'$.branch')=?)

@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import { correctSession, recentSessions } from "./sessions.js";
 import { agentSource, routes as recordRoutes } from "./routes-records.js";
 import type { Client } from "@libsql/client";
@@ -19,7 +20,7 @@ import { fillExplanations } from "../learn/explain.js";
 import { replay } from "../learn/replay.js";
 import { keepLine, openFlags, removeLine, restoreLine, rootOf } from "../memory/stale.js";
 import { writerNotice as aiState, writerState, writerNames, clearAiOut, pickRunner, saveUsage } from "../learn/writer.js";
-import { reportData } from "../commands/report.js";
+import { cachedReport, checkScan, insights, savedProof } from "./reports.js";
 import { defaultRoute, isPreference, similar, suggestKeyword, usefulKeyword, worthSentence } from "../commands/review.js";
 import { currentProvider, keyInfo, modelName, provider } from "../learn/keys.js";
 import { anthropicModel } from "../learn/api.js";
@@ -38,7 +39,7 @@ import { fileURLToPath } from "node:url";
 
 // Read on every request, so an edited page shows on the next load without a restart.
 const PAGE_PATH = join(dirname(fileURLToPath(import.meta.url)), "public", "index.html");
-const page = () => readFileSync(PAGE_PATH, "utf8");
+const page = () => readFileSync(PAGE_PATH, "utf8").replace("/* agentName */", () => agentName.toString());
 // Changes whenever this process starts, so an open tab can tell the server restarted with new code.
 const BOOT = randomBytes(6).toString("hex");
 const pageHash = () => createHash("sha1").update(page()).digest("hex").slice(0, 12);
@@ -97,7 +98,12 @@ export const routes: Record<string, Handler> = {
   "GET /api/branches": async (db, q) => (await import("./branches.js")).branches(db, q.get("repo") || null),
   "GET /api/worktrees": async (db, q) => {
     const result = await (await import("./worktrees.js")).worktrees(db, q.get("repo") || null);
-    return q.get("clashes") === "1" ? { clashes: result.clashes } : result;
+    const clashes = result.clashes;
+    if (q.get("clashes") === "1") return { clashes };
+    return { clashes, trees: result.trees.map(({ sha, committed, uncommitted, agent, ...tree }) => ({
+      ...tree, committed: committed?.length ?? null, uncommitted: uncommitted?.length ?? null,
+      agent: agent && { role: agent.role, tool: agent.tool },
+    })) };
   },
   "POST /api/merge-order": async (db, _q, body) => (await import("./worktrees.js")).mergeOrder(db, String(body.repo || ""), String(body.id || "")),
   "GET /api/recent": (db, q) => recentSessions(db, q.get("repo") || null),
@@ -156,6 +162,23 @@ export const routes: Record<string, Handler> = {
   "GET /api/lessons": async (db, q) => {
     const repo = q.get("repo") || null;
     const status = q.get("status") || "proposed";
+    if (status === "live" && q.get("all") === "1") {
+      const rows = await db.execute({
+        sql: `SELECT id,repo_id,scope,text,why,source,signal,sessions,off,always_on,added_by,checked_at,
+          coalesce((SELECT min(changed_at) FROM lesson_versions WHERE lesson_id=l.id AND json_extract(snapshot,'$.status')='live'), reviewed_at, updated_at) keptAt,
+          EXISTS(SELECT 1 FROM lesson_edits WHERE lesson_id=l.id AND status='waiting') pendingEdit,
+          EXISTS(SELECT 1 FROM triggers WHERE lesson_id=l.id) hasKeywords,
+          (SELECT count(*) FROM evidence WHERE lesson_id=l.id) examples,
+          (SELECT group_concat(DISTINCT tool) FROM evidence WHERE lesson_id=l.id) seen,
+          (SELECT group_concat(DISTINCT tool) FROM deliveries WHERE lesson_id=l.id AND outcome='sent') told
+          FROM lessons l WHERE status='live' AND (? IS NULL OR repo_id=? OR scope='global') ORDER BY sessions DESC,last_seen DESC`,
+        args: [repo, repo],
+      });
+      return Promise.all(rows.rows.map(async ({ source, signal, seen, told, ...l }) => ({
+        ...l, origin: l.why ? undefined : await originOf(db, { id: String(l.id), source: String(source), signal: String(signal) }),
+        tools: [...new Set([seen, told].filter(Boolean).join(",").split(",").filter(Boolean))],
+      })));
+    }
     // Kept lessons for every repo are told here too, wherever they were learned, so they're listed here.
     const rows = await listLessons(db, { repo, status, withAllRepos: status === "live" });
     const corrections = rows.filter(l => status === "proposed" && l.signal === "engineer_correction");
@@ -174,7 +197,7 @@ export const routes: Record<string, Handler> = {
         if (l)
           out.push({
             ...l, youSaidThis: false,
-            edit: { id: e.id, before: e.before, after: e.text, why: e.why, quotes: e.quotes, at: e.updated_at },
+            edit: { id: e.id, by: e.by, before: e.before, after: e.text, why: e.why, quotes: e.quotes, at: e.updated_at },
           });
       }
     for (const l of others.slice(0, limit - out.length)) out.push(await lessonDetail(db, l.id));
@@ -243,7 +266,7 @@ export const routes: Record<string, Handler> = {
     if (fresh && !fresh.plain && runner && ["live", "proposed"].includes(fresh.status)) void embed().then((e) => fillExplanations(db, runner, e, { ids: [id], async: true })).then(() => saveUsage(db, runner, "plain lines")).catch(() => { /* filled on the next learn */ });
     return lessonDetail(db, id);
   },
-  "GET /api/report": async (db, q) => reportData(db, q.get("repo") || null),
+  "GET /api/report": async (db, q) => (await savedProof(db, q.get("repo") || null)).report,
   "GET /api/home": async (db, q) => homeData(db, q.get("repo") || null),
   // The running plan: read it, change it, and the PLAN.md switch. Changes refresh PLAN.md (if on) and Cursor's rules.
   // "When would this have been told?": trigger words tried against past sessions in the repo.
@@ -275,7 +298,7 @@ export const routes: Record<string, Handler> = {
     await setPlanFile(db, repo, !!b.on);
     return { fileOn: await planFileOn(db, repo) };
   },
-  "GET /api/insights": async (db, q) => { const { insightsData, insightsText } = await import("../commands/insights.js"); return { text: insightsText(await insightsData(db, q.get("repo") || null, Number(q.get("days")) || 7)) }; },
+  "GET /api/insights": async (_db, q) => insights(q.get("repo") || null, Number(q.get("days")) || 7),
   "GET /api/recall": async (db, q) => (await import("../commands/recall.js")).recallData(db, q.get("q") ?? "", q.get("repo") || null, { embed: await embed().catch(() => undefined), limit: 8 }),
   "POST /api/link": async (db, _q, b) => {
     const { setLink } = await import("../links/links.js");
@@ -344,7 +367,7 @@ export const routes: Record<string, Handler> = {
   "GET /api/ask": async (db, q) => askData(db, q.get("q") ?? "", q.get("repo") || null, { includeWaiting: true, embed: await embed().catch(() => undefined) }),
   "POST /api/answer": async (db, _q, b) => {
     const runner = pickRunner("background");
-    if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+    if (!runner) throw new Error("Choose an LLM in Settings in muninn ui.");
     try { const r = await askInThread(db, String(b.q ?? ""), b.repo || null, runner, await embed(), b.thread ? String(b.thread) : null); return { ...r.answer, sources: await withLinks(db, r.answer.sources), thread: r.thread }; }
     finally { await saveUsage(db, runner, "answer"); }
   },
@@ -367,8 +390,8 @@ export const routes: Record<string, Handler> = {
   // "Is it helping?": each kept lesson's outcome, output trims, and repeated problems by day for the chart.
   "GET /api/impact": async (db, q) => {
     const repo = q.get("repo") || null;
-    const { proofData, headline, PROOF_MIN_SESSIONS } = await import("../learn/proof.js");
-    const proof = await proofData(db, repo, (await import("../logs/discover.js")).scanLogs().sessions);
+    const { headline, PROOF_MIN_SESSIONS } = await import("../learn/proof.js");
+    const proof = await savedProof(db, repo);
     const DAYS = 14; const since = new Date(Date.now() - DAYS * 86_400_000).toISOString().slice(0, 10);
     const inRepo = repo ? "AND (l.repo_id=? OR l.scope='global')" : "";
     const args = repo ? [since, repo] : [since];
@@ -390,10 +413,10 @@ export const routes: Record<string, Handler> = {
   // "Make a page to send someone": the same one-page report as muninn report --page, shown in Finder.
   "POST /api/proof-page": async (db, _q, b) => {
     const repo = typeof b.repo === "string" && b.repo ? b.repo : null;
-    const { proofData, proofHtml } = await import("../learn/proof.js");
+    const { proofHtml } = await import("../learn/proof.js");
     const { home } = await import("../config.js");
     const { mkdirSync, writeFileSync } = await import("node:fs");
-    const proof = await proofData(db, repo, (await import("../logs/discover.js")).scanLogs().sessions);
+    const proof = await savedProof(db, repo);
     // In Downloads, where a page to send someone is easy to find; muninn's own folder if there's no Downloads.
     const { homedir } = await import("node:os"); const { existsSync } = await import("node:fs");
     const dl = join(homedir(), "Downloads");
@@ -520,7 +543,7 @@ export const routes: Record<string, Handler> = {
     if (b.writer === "" || b.writer === "claude" || b.writer === "codex") change.writer = b.writer;
     if ("writers" in b) {
       if (!Array.isArray(b.writers) || b.writers.some((n: any) => !writerNames.includes(n)) || new Set(b.writers).size !== b.writers.length)
-        throw new Error("Choose each writer at most once.");
+        throw new Error("Choose each LLM at most once.");
       change.writers = b.writers;
       if (settings().writer !== "none") change.writer = "";
     }
@@ -569,7 +592,7 @@ export const routes: Record<string, Handler> = {
     if (b.action === "find") {
       const run = b.run as import("../commands/run-findings.js").Run;
       if (!run?.id || !Array.isArray(run.sessions) || !Array.isArray(run.handoffs)) throw new Error("That run is missing its sessions.");
-      const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+      const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an LLM in Settings in muninn ui.");
       try { return await m.findRunFindings(db, run, runner); } finally { await saveUsage(db, runner, "run findings"); }
     }
     // The runs the page shows: their numbers, and findings kept from an earlier look.
@@ -581,7 +604,7 @@ export const routes: Record<string, Handler> = {
   "GET /api/pr-why": async (db, q) => { const repo = q.get("repo"), branch = q.get("branch"); if (!repo || !branch) throw new Error("Pick a repo and branch first."); return (await import("../commands/pr-why.js")).savedPrWhy(db, repo, branch); },
   "POST /api/pr-why": async (db, _q, b) => {
     const repo = String(b.repo ?? ""), branch = String(b.branch ?? ""); if (!repo || !branch) throw new Error("Pick a repo and branch first.");
-    const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+    const runner = pickRunner("judge"); if (!runner) throw new Error("Choose an LLM in Settings in muninn ui.");
     try { return await (await import("../commands/pr-why.js")).writePrWhy(db, repo, branch, runner); } finally { await saveUsage(db, runner, "pull request why"); }
   },
   // The last few exchanges of the session that wrote a handoff, for "Show that session".
@@ -589,6 +612,33 @@ export const routes: Record<string, Handler> = {
   "GET /api/schedule": async () => { const m = await import("../commands/schedule.js"); return { supported: m.scheduleSupported(), on: m.scheduleOn(), everyHours: m.EVERY_HOURS }; },
   "POST /api/schedule": async (_db, _q, b) => { const m = await import("../commands/schedule.js"); m.setSchedule(!!b.on); return { supported: true, on: m.scheduleOn(), everyHours: m.EVERY_HOURS }; },
 };
+
+for (const name of ["impact", "insights"]) {
+  const route = "GET /api/" + name;
+  routes[route] = cachedReport(name, routes[route]!);
+}
+// Also catch decisions made through Review, including undo and edits to agent lessons.
+for (const [path, handle] of Object.entries(routes)) {
+  if (!/^POST \/api\/(decide|review|lessons\/|sessions\/|ignore|proposals|lesson-file|share|memory)/.test(path)) continue;
+  routes[path] = async (db, q, body) => {
+    const result = await handle(db, q, body);
+    void checkScan(db, true).catch(() => {});
+    return result;
+  };
+}
+
+export async function routeResponse(work: Promise<unknown>, method: string, ms = 15_000) {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      work.then(body => ({ code: 200, body })),
+      new Promise<{ code: number; body: unknown }>(resolve => {
+        timer = setTimeout(() => resolve({ code: 503, body: { error: method === "GET"
+          ? "That took too long. Nothing was changed." : "That took too long. It may still finish. Check before trying again." } }), ms);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
 
 const readBody = (req: IncomingMessage) => new Promise<string>((ok, fail) => {
   let s = ""; req.setEncoding("utf8");
@@ -647,6 +697,9 @@ async function serveNow(args: string[], want: number) {
     try { const { reposInLogs } = await import("../logs/discover.js"); for (const [id, dir] of reposInLogs()) await ensureRepo(db, id, dir); }
     catch { /* the picker still has what muninn already knew */ }
   };
+  setInterval(() => void checkScan(db).catch(() => {}), 5000).unref();
+  // Read the session logs once now, so the first "Is it helping?" doesn't wait on them.
+  for (const r of [null, here]) void routes["GET /api/impact"]!(db, new URLSearchParams(r ? { repo: r } : {}), {}).catch(() => {});
   await listReposFromLogs();
   setInterval(listReposFromLogs, 10 * 60_000).unref();
   const port = process.env.MUNINN_UI_PORT ? Number(process.env.MUNINN_UI_PORT) : want;
@@ -661,25 +714,35 @@ async function serveNow(args: string[], want: number) {
       if (!same(url.searchParams.get("t") ?? "", token)) return send(403, "Open the link muninn printed in the terminal.", "text/plain");
       return send(200, page().replace("__TOKEN__", token).replace("__REPO__", JSON.stringify(here)), "text/html; charset=utf-8");
     }
-    if (req.method === "GET" && /^\/(?:tokens\.css|bundle\.css|sn\.css|fonts\/[\w-]+\.woff2)$/.test(url.pathname)) {
+    if (req.method === "GET" && /^\/(?:hare\.js|tokens\.css|bundle\.css|sn\.css|fonts\/[\w-]+\.woff2)$/.test(url.pathname)) {
       const file=join(dirname(PAGE_PATH),url.pathname);
       if(!existsSync(file))return send(404,"Missing asset","text/plain");
-      res.writeHead(200,{"content-type":file.endsWith(".css")?"text/css":"font/woff2"});
+      res.writeHead(200,{"content-type":file.endsWith(".js")?"text/javascript":file.endsWith(".css")?"text/css":"font/woff2"});
       res.end(readFileSync(file));return;
     }
     if (!same(String(req.headers["x-muninn-token"] ?? ""), token)) return send(403, { error: "Missing token." });
     // The answer as it happens: one JSON line per stage (searching, what was found, writing), then the answer.
     if (req.method === "POST" && url.pathname === "/api/answer-stream") {
       res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-      const line = (o: unknown) => res.write(JSON.stringify(o) + "\n");
+      const line = (o: unknown) => { if (!res.writableEnded) res.write(JSON.stringify(o) + "\n"); };
+      // The stream has already sent HTTP headers. Finish it with a final error
+      // record while the writer completes the turn and records its usage.
+      const timer = setTimeout(() => {
+        line({ stage: "error", error: "That took too long. The answer may still arrive. Check your past questions." });
+        res.end();
+      }, 15_000);
       const runner = pickRunner("background");
       try {
-        if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+        if (!runner) throw new Error("Choose an LLM in Settings in muninn ui.");
         const b = JSON.parse((await readBody(req)) || "{}");
         const r = await askInThread(db, String(b.q ?? ""), b.repo || null, runner, await embed(), b.thread ? String(b.thread) : null, line);
         line({ stage: "done", ...r.answer, sources: await withLinks(db, r.answer.sources), thread: r.thread });
       } catch (e) { line({ stage: "error", error: e instanceof Error ? e.message : String(e) }); }
-      finally { if (runner) await saveUsage(db, runner, "answer").catch(() => {}); res.end(); }
+      finally {
+        clearTimeout(timer);
+        if (!res.writableEnded) res.end();
+        if (runner) await saveUsage(db, runner, "answer").catch(() => {});
+      }
       return;
     }
     const lesson = url.pathname.match(/^\/api\/lessons\/([a-f0-9-]+)\/(check|remove|edit)$/i);
@@ -690,10 +753,14 @@ async function serveNow(args: string[], want: number) {
     if (!h) return send(404, { error: "Not found." });
     try {
       if (wrong) url.searchParams.set("id", decodeURIComponent(wrong[1]!));
-      let body;
-      try { body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {}; }
-      catch { return send(400, { error: "Couldn't read the request." }); }
-      send(200, await h(db, url.searchParams, body));
+      const handle = async () => {
+        let body;
+        try { body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {}; }
+        catch { throw new Error("Couldn't read the request."); }
+        return h(db, url.searchParams, body);
+      };
+      const result = await routeResponse(handle(), req.method!);
+      send(result.code, result.body);
     } catch (e) { send(400, { error: e instanceof Error ? e.message : String(e) }); }
   });
   await new Promise<void>((ok) => {

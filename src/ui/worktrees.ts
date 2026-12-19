@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import type { Client } from "@libsql/client";
 import { basename, sep } from "node:path";
 import { createHash } from "node:crypto";
@@ -18,30 +19,32 @@ function warning(a: Change, b: Change, file: string) {
   const target = off || b.tree.off || branch || b.tree.branch || base;
   const name = (t: Tree) => t.agent && !["agent","side session"].includes(t.agent.role) ? t.agent.role : t.main ? "main checkout" : plain(basename(t.path));
   const first = name(a.tree), second = name(b.tree);
+  const label = (t: Tree) => t.agent && !["agent","side session"].includes(t.agent.role)
+    ? agentName(t.agent.role, t.agent.tool) : agentName(null, t.agent?.tool) + " in the " + name(t) + " worktree";
   const id = createHash("sha256").update(JSON.stringify([repo,target,a.tree.path,b.tree.path,file,first,second,a.dirty,b.dirty])).digest("hex");
-  return { id, repo, branch: target, file: plain(file), first, second, firstDirty: a.dirty, secondDirty: b.dirty, paths: [a.tree.path, b.tree.path] };
+  return { id, repo, branch: target, file: plain(file), first: label(a.tree), second: label(b.tree), previousOrder: orderText({first: "the " + first, second: "the " + second}), firstDirty: a.dirty, secondDirty: b.dirty, paths: [a.tree.path, b.tree.path] };
 }
 
 export async function clashes(trees: Tree[]) {
   // Only live worktrees: an agent worked there in the last day. Ones left behind show as leftovers instead.
   const live = trees.filter(t => t.agent);
   // The default branch moving on isn't a clash: that's "behind main". Only its uncommitted changes count.
-  const own = (t: Tree, other: Tree) => t.branch && t.branch === t.base ? Promise.resolve([] as string[])
+  const own = (t: Tree, other: Tree) => (t.branch && t.branch === t.base) || (t.sha && t.sha === other.sha) ? Promise.resolve([] as string[])
     : t.sha && other.sha ? changedSince(t.path, t.sha, other.sha) : Promise.resolve(null);
-  const result: (ReturnType<typeof warning> & { count: number })[] = [];
-  for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
-    if (a.repo !== b.repo) continue;
+  // Submit independent comparisons together. The Git queue caps the process count.
+  const pairs = live.flatMap((a, i) => live.slice(i + 1).filter(b => a.repo === b.repo).map(b => ({ a, b })));
+  const result = await Promise.all(pairs.map(async ({ a, b }) => {
     // Compare each side from where the two split, so history both share (the work branch they started from) isn't a clash.
     const [ac, bc] = await Promise.all([own(a, b), own(b, a)]);
     const aDirty = new Set(a.uncommitted), bDirty = new Set(b.uncommitted);
     const aFiles = new Set([...aDirty, ...(ac ?? a.committed ?? [])]);
     const common = [...new Set([...bDirty, ...(bc ?? b.committed ?? [])])].filter(f => aFiles.has(f)).sort();
-    if (!common.length) continue;
+    if (!common.length) return null;
     // One decision covers the pair even when they share many files.
     const file = common[0]!;
-    result.push({ ...warning({ tree: a, dirty: aDirty.has(file) }, { tree: b, dirty: bDirty.has(file) }, file), count: common.length });
-  }
-  return result;
+    return { ...warning({ tree: a, dirty: aDirty.has(file) }, { tree: b, dirty: bDirty.has(file) }, file), count: common.length };
+  }));
+  return result.filter(c => c !== null);
 }
 
 async function forRepo(db: Client, repo: string): Promise<Tree[]> {
@@ -92,19 +95,19 @@ export async function worktrees(db: Client, repo: string | null) {
   const trees = (await Promise.all(ids.map(r => forRepo(db,String(r.id))))).flat();
   const found = await clashes(trees);
   // A merge order already sent stays sent after a reload.
-  const sent = (await db.execute("SELECT repo_id,branch,text FROM records WHERE kind='decision' AND removed_at IS NULL AND text LIKE 'Merge the %'")).rows;
-  return { trees, clashes: found.map(c => ({ ...c,
-    sent: sent.some(r => r.repo_id === c.repo && r.branch === c.branch && r.text === orderText(c)) })) };
+  const sent = (await db.execute("SELECT repo_id,branch,text FROM records WHERE kind='decision' AND removed_at IS NULL AND text LIKE 'Merge %'")).rows;
+  return { trees, clashes: found.map(({previousOrder, ...c}) => ({ ...c,
+    sent: sent.some(r => r.repo_id === c.repo && r.branch === c.branch && (r.text === orderText(c) || r.text === previousOrder)) })) };
 }
 
-const orderText = (c: { first: string; second: string }) => `Merge the ${c.first}'s change first, then the ${c.second}'s.`;
+const orderText = (c: { first: string; second: string }) => `Merge ${c.first}'s change first, then ${c.second}'s.`;
 
 export async function mergeOrder(db: Client, repo: string, id: string) {
   if (!repo || !id) throw new Error("Choose a clash.");
   const c = (await worktrees(db,repo)).clashes.find(c => c.id === id);
   if (!c?.branch) throw new Error("That clash has changed. Reload the page.");
   await insertRecord(db,repo,c.branch,{
-    kind:"decision", who:"You", roles:["coordinator"],
+    kind:"decision", who:"the engineer", roles:["coordinator"],
     text:orderText(c),
     why:`Both changed ${c.file.slice(0,900)}. Merging both may clash.`,
   },"muninn",null);

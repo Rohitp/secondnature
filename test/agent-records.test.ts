@@ -184,7 +184,7 @@ describe("records and prompts", () => {
     await save(rule.quote, { roles: ["Reviewer"] });
     const start = await deliver(db, "claude-code", { cwd, hook_event_name: "SessionStart", source: "startup", agent_type: "reviewer" });
     expect(start).toContain(rule.quote);
-    expect(start).toContain("UTC · builder");
+    expect(start).toContain("UTC · the builder agent");
     expect(start).toContain("All branches");
     expect(start!.indexOf(rule.quote)).toBeLessThan(start!.indexOf("All branches"));
     expect(start).not.toMatch(/Old answer|Earlier correction|Builder only|Another branch|Open question/);

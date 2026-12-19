@@ -87,7 +87,7 @@ it("matches nested session folders and sends a validated merge order to the coor
   await setNote(db,{repo_id:repo,branch:"fix",who:"fixer",worktree:"fixer",text:"Fixing the limit",state:"working"});
   const q = new URLSearchParams({repo});
   const result = await routes["GET /api/worktrees"]!(db,q,{}) as Awaited<ReturnType<typeof worktrees>>;
-  expect(result.clashes).toMatchObject([{first:"builder",second:"fixer",firstDirty:false,secondDirty:true,branch:"feature",file}]);
+  expect(result.clashes).toMatchObject([{first:"the builder agent",second:"the fixer agent",firstDirty:false,secondDirty:true,branch:"feature",file}]);
   expect(result.trees.find(t => t.path === fixer)?.command).toBeNull();
   const send = (id:string) => routes["POST /api/merge-order"]!(db,q,{repo,id,branch:"other"});
   await expect(send("invalid")).rejects.toThrow("clash");
@@ -95,7 +95,7 @@ it("matches nested session folders and sends a validated merge order to the coor
   expect(await send(result.clashes[0]!.id)).toEqual({sent:true,branch:"feature"});
   // Sent stays sent when the page reloads.
   expect((await worktrees(db,repo)).clashes[0]!.sent).toBe(true);
-  expect(await deliver(db,"claude-code",{cwd:root,hook_event_name:"SessionStart",source:"startup",agent_type:"coordinator"})).toContain("Merge the builder's change first, then the fixer's.");
+  expect(await deliver(db,"claude-code",{cwd:root,hook_event_name:"SessionStart",source:"startup",agent_type:"coordinator"})).toContain("Merge the builder agent's change first, then the fixer agent's.");
 });
 
 it("shares identity and delivers repo lessons plus the checked-out branch's plan and decisions",async () => {

@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import { rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { home, ensureHome } from "../config.js";
@@ -42,7 +43,7 @@ export async function list(args: string[]) {
   const repo = f.all ? null : repoIdentity(process.cwd());
   if (f.added) {
     const { uncheckedLessons } = await import("../store/agent-lessons.js");
-    for (const l of await uncheckedLessons(db, repo)) console.log(`${l.id.slice(0, 8)}  ${l.agent_name}  ${l.text}`);
+    for (const l of await uncheckedLessons(db, repo)) console.log(`${l.id.slice(0, 8)}  ${agentName(l.agent_name)}  ${l.text}`);
     return;
   }
   for (const l of await listLessons(db, { repo, ...(typeof f.status === "string" ? { status: f.status } : {}) })) console.log(`${l.id.slice(0, 8)}  ${l.status.padEnd(8)} ${String(l.signal ?? l.source).padEnd(17)} ${l.text.length > 100 ? l.text.slice(0, 99) + "…" : l.text}`);

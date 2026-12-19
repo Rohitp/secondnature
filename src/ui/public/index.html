@@ -5,8 +5,10 @@
 </head><body class="th"><div class="sn-root"><div class="sn-app">
 <nav class="sn-nav" aria-label="secondnature"></nav>
 <div class="sn-col"><header class="sn-top"></header><div id="notices"></div><div id="error" role="alert"></div>
-<main class="sn-main"><div class="sn-skel sn-skel--big"></div><div class="sn-skel"></div></main></div></div></div>
+<main class="sn-main"></main></div></div></div>
+<script src="/hare.js"></script>
 <script>
+/* agentName */
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   params = new URLSearchParams(location.search);
@@ -58,7 +60,7 @@ const sec = (title, body, aside = "") =>
 const row = (h, p = "", side = "", href = "") =>
   `<${href ? 'a href="#' + esc(href) + '"' : "div"} class="sn-row"><div><div class="sn-row__title">${h}</div><div class="sn-row__sub">${p}</div></div><div class="sn-row__side">${side}</div></${href ? "a" : "div"}>`;
 const tag = (s, kind = "amber") => `<span class="th-tag th-tag--${kind}">${s}</span>`,
-  ai = '<span class="th-ai">AI-written</span>';
+  ai = '<span class="th-ai">Written by the LLM</span>';
 const options = (items, v) =>
   join(
     Object.entries(items),
@@ -92,12 +94,12 @@ const words = {
   ],
   file: [
     "as a setting or a file",
-    "muninn changes the tool's settings, CLAUDE.md or AGENTS.md, so the tool follows it without being told.",
+    "muninn changes the tool's settings, CLAUDE.md or AGENTS.md, so agents using the tool follow it without being told.",
   ],
   sub: ["subagent", "An agent another agent started for one small job. It ends when the job is done."],
   back: [
     "sent back",
-    "A reviewer returned work to the agent that made it, with a reason, instead of approving it.",
+    "The review agent returned work to the agent that made it, with a reason, instead of approving it.",
   ],
   claim: [
     "claim",
@@ -108,69 +110,101 @@ function word(k, title = false) {
   let [label, help] = words[k];
   if (k === "always")
     help = help
-      .replace("10", data.settings.repoLessons)
-      .replace("5 shared", data.settings.sharedLessons + " shared");
+      .replace("10", data.settings?.repoLessons ?? 10)
+      .replace("5 shared", (data.settings?.sharedLessons ?? 5) + " shared");
   return `<details class="sn-word"><summary>${title ? cap(label) : label}</summary><span>${help}</span></details>`;
 }
 async function api(route, args = {}, body) {
-  const r = await fetch("/api/" + route + "?" + new URLSearchParams({ repo, ...args }), {
-    headers: { "x-muninn-token": "__TOKEN__", "content-type": "application/json" },
-    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
-  });
-  const result = await r.json();
-  if (!r.ok) throw Error(result.error);
-  return result;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const r = await fetch("/api/" + route + "?" + new URLSearchParams({ repo, ...args }), {
+      signal: controller.signal,
+      headers: { "x-muninn-token": "__TOKEN__", "content-type": "application/json" },
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    });
+    const result = await r.json();
+    if (!r.ok) throw Error(result.error);
+    return result;
+  } catch (e) {
+    if (controller.signal.aborted) throw Error("muninn took too long to answer.");
+    throw e;
+  } finally { clearTimeout(timeout); }
 }
-const post = (route, body = {}) => api(route, {}, body);
+async function post(route, body = {}) {
+  const owner = data;
+  const value = await api(route, {}, body);
+  if (/^(decide|review|lessons\/|sessions\/|proposals|ignore)/.test(route)) {
+    for (const saved of pages.values()) {
+      if (saved !== owner && saved !== data) {
+        delete saved.impact;
+        if (route === "decide" && value?.id) {
+          const row = saved.lessons?.find(l => l.id === value.id);
+          if (row) Object.assign(row, {text:value.text,off:value.off,checked_at:value.checked_at,
+            always_on:value.always_on,hasKeywords:value.triggers.length > 0});
+        } else delete saved.lessons;
+        delete saved.lesson;
+        delete saved.review;
+        saved.added = saved.suggestions = [];
+      }
+    }
+    if (owner !== data) {
+      for (const [key, saved] of pages) if (saved === owner) pages.delete(key);
+      void refresh(["lesson","lessons","impact","review"]).catch(error);
+    } else if (page === "review") pages.delete(current);
+  }
+  return value;
+}
 function error(e) {
-  if ($(".sn-skel")) main.innerHTML = "";
   $("#error").innerHTML =
-    `<div class="sn-line">${esc(/^(This |That |Every session|Enter |The file|A lesson|Open Codex|Choose |Pick |Run )/.test(e.message) ? e.message : "Couldn't finish that. Check that muninn is running and try again.")} ${btn("reload", "Reload the page", "quiet")}</div>`;
+    `<div class="sn-line">${esc(/^(muninn took |This |That |Every session|Enter |The file|A lesson|Open Codex|Choose |Pick |Run )/.test(e.message) ? e.message : "Couldn't finish that. Check that muninn is running and try again.")} ${btn("reload", "Reload the page", "quiet")}</div>`;
 }
 const reviewCount = () => queue.length + data.added.length;
 const waiting = () => data.board?.waiting || data.working.filter((w) => w.state === "waiting" && w.from === "note");
 function shell() {
   const oldCount = $('a[href="#review"] .sn-flag')?.textContent;
-  const { settings: s, scan, tools: states } = data,
+  const { settings: s = {ignored:[],who:""}, scan, tools: states } = data,
     a = scan.ai,
     wait = waiting().length;
   const broken = states.find((t) => t.missing || t.state === "Needs repair");
   const flag = a?.blocked
-    ? "Writing paused"
+    ? "LLM paused"
     : scan.stalled
       ? "Reading stopped"
       : broken
-        ? broken.name + " needs repair"
+        ? broken.name + " connection needs repair"
         : "";
   const item = (p, n) =>
     `<a class="sn-nav__item" href="#${p}" ${page === p || (p === "lessons" && page === "lesson") || (p === "agents" && page === "run") ? 'aria-current="page"' : ""}>${cap(p)}${n ? `<span class="sn-flag">${esc(n)}</span>` : ""}</a>`;
-  const picker = `<label class="sn-scope"><span class="th-cap">Showing</span><select aria-label="Showing repos" data-control="repo">${options({ "": "All repos", ...Object.fromEntries(data.repos.filter((r) => !s.ignored.includes(r.id)).map((r) => [r.id, r.id])) }, repo)}</select></label>`;
-  $("nav").innerHTML =
+  const picker = `<label class="sn-scope"><span class="th-cap">Showing</span><select aria-label="Showing repos" data-control="repo">${options({ "": "All repos", ...(repo ? {[repo]:repo} : {}), ...Object.fromEntries(data.repos.filter((r) => !s.ignored.includes(r.id)).map((r) => [r.id, r.id])) }, repo)}</select></label>`;
+  update($("nav"),
     link("home", 'secondnature <span class="th-mono">muninn</span>', "sn-brand") +
     picker +
-    `<div class="sn-nav__list">${item("home")}${item("agents", wait && wait + " waiting for you")}${item("review", reviewCount())}${item("lessons")}${item("branches")}</div><div class="sn-nav__foot">${item("connections", flag)}${item("settings")}<div class="sn-nav__note">${scan.running ? "Reading sessions…" : scan.lastLearn ? "Read your sessions " + date(scan.lastLearn, true) + "." : "No sessions read yet."}</div></div>`;
+    `<div class="sn-nav__list">${item("home")}${item("agents", wait && wait + " waiting for you")}${item("review", reviewCount())}${item("lessons")}${item("branches")}</div><div class="sn-nav__foot">${item("connections", flag)}${item("settings")}<div class="sn-nav__note">${!data.base ? "" : scan.running ? "Reading sessions…" : scan.lastLearn ? "Read your sessions " + date(scan.lastLearn, true) + "." : "No sessions read yet."}</div></div>`);
   if (oldCount && oldCount !== String(reviewCount())) $('a[href="#review"] .sn-flag')?.classList.add("updated");
-  $("header").innerHTML =
+  update($("header"),
     link(
       "ask",
       '<span>Ask about your agents, lessons and branches</span><span class="th-kbd">⌘K</span>',
       "sn-askbox",
     ) +
-    `<select aria-label="Theme" data-control="theme">${options({ system: "System theme", light: "Light", dark: "Dark", contrast: "High contrast" }, theme)}</select><div class="sn-top__who"><span class="sn-avatar">${esc(s.who[0])}</span>${esc(s.who)}</div>`;
-  $("#notices").innerHTML = notice(a, false) + notice(scan.stalled, true);
+    `<select aria-label="Theme" data-control="theme">${options({ system: "System theme", light: "Light", dark: "Dark", contrast: "High contrast" }, theme)}</select><div class="sn-top__who"><span class="sn-avatar">${esc(s.who[0])}</span>You</div>`);
+  update($("#notices"), notice(a, false) + notice(scan.stalled, true));
 }
 function notice(a, stalled) {
   if (!a) return "";
   const cmd = stalled ? "muninn learn" : a.command;
   const copy = cmd ? btn("copy", "Copy the command", "outline", cmd) : "";
   if (!stalled && !a.blocked) return `<div class="sn-line sn-fallback">${esc(a.words).replace(/`([^`]+)`/g, "<code>$1</code>")} ${copy} ${btn("retry", "Try again now", "quiet")}</div>`;
-  const title = stalled ? `muninn hasn't read your sessions since ${date(a.since, true)}.` : "All AI writers are paused.";
+  const title = stalled ? `muninn hasn't read your sessions since ${date(a.since, true)}.` : "The LLM that writes lessons is paused.";
+  const details = stalled ? "<b>" + title + "</b><br>" + count(a.changed, "session") + " changed. Run <code>" + cmd + "</code> to catch up."
+    : esc(a.words).replace(/`([^`]+)`/g, "<code>$1</code>");
   const full = ["home", "connections"].includes(page);
   const line = `<div class="sn-line ${full ? "compact" : ""}"><b>${title}</b> ${page === "connections" ? btn("fix", "Fix it", "quiet", stalled ? "scan" : "ai") : link("connections", "Fix it")}</div>`;
   if (!full) return line;
   return (
     line +
-    `<section id="${stalled ? "scan" : "ai"}" class="sn-notice"><div class="sn-notice__text"><b>${title}</b><br>${stalled ? count(a.changed, "session") + " changed. Run <code>" + cmd + "</code> to catch up." : esc(a.words).replace(/`([^`]+)`/g, "<code>$1</code>")}<details><summary>What else still works</summary><div>Agents still get the lessons you kept. You can search what muninn has read.</div></details></div><div class="sn-notice__acts">${copy}${stalled ? btn("scan", "Read sessions now") : btn("retry", "Try again now")}</div></section>`
+    `<section id="${stalled ? "scan" : "ai"}" class="sn-notice"><div class="sn-notice__text">${details}<details><summary>What else still works</summary><div>Agents still get the lessons you kept. You can search what muninn has read.</div></details></div><div class="sn-notice__acts">${copy}${stalled ? btn("scan", "Read sessions now") : btn("retry", "Try again now")}</div></section>`
   );
 }
 function summary() {
@@ -192,7 +226,7 @@ function age(at) {
 const working = (ws) =>
   join(ws, (w) =>
     row(
-      esc(w.name) + (["note", "record"].includes(w.from) && w.doing
+      (w.from === "record" ? author(w.name, w.tool) : actor(w.name, w.tool)) + (["note", "record"].includes(w.from) && w.doing
         ? " · " + esc(w.doing) + " · " + age(w.at)
         : ": working, no note yet"),
       short(w.repo || id) + (w.branch ? " · " + esc(w.branch) : ""),
@@ -208,7 +242,7 @@ const working = (ws) =>
   ) || "No agents working right now.";
 function mountCorrections() {
   for (const el of main.querySelectorAll("[data-wrong]"))
-    gotWrongForm(el, { session: el.dataset.wrong, step: el.dataset.step });
+    if (!el.firstChild) gotWrongForm(el, { session: el.dataset.wrong, step: el.dataset.step });
 }
 function gotWrongForm(container, { session, step }) {
   container.innerHTML = '<button type="button" class="th-btn th-btn--quiet">The agent got this wrong</button>';
@@ -245,10 +279,11 @@ function gotWrongForm(container, { session, step }) {
           shell();
           if (page === "home" && !waiting().some(a => !a.sent)) $("#home-next").innerHTML = homeNext();
         } finally { buttons.forEach(b => b.disabled = false); }
-      });
+      }, e.submitter, "Sending…");
     };
   };
 }
+const picture = pose => typeof hare === "undefined" ? "" : hare.picture(pose);
 function homeNext() {
   const w = waiting().find(a => !a.sent),
     n = reviewCount(),
@@ -256,35 +291,36 @@ function homeNext() {
       queue.length && count(queue.length, "suggestion") + " to review",
       data.added.length && count(data.added.length, "lesson") + " added by agents to check",
     ].filter(Boolean).join(" and ") + ".";
+  if (!w && states.review && !data.review) return region("review", () => "");
   const sent = (data.board?.agents || []).filter(a => a.sent);
   return join(sent, a => receipt(a)) + (w ? answerCard(w,true) + (n ? link("review","After that, " + next) : "") :
     `<section class="sn-next"><div><div class="th-cap">Next</div><h1 class="sn-next__say">${n ? next : "Nothing needs you."}</h1>
     <p>${n ? data.added.length ? "Agents already get the lessons they added." : "Best first. Agents are told nothing new until you keep it." : "New suggestions will show here."}</p></div>
-    <div class="sn-next__acts">${n ? link("review",data.added.length ? "Open Review" : "Review the suggestions","th-btn") : ""}</div></section>`);
+    <div class="sn-next__acts">${n ? link("review",data.added.length ? "Open Review" : "Review the suggestions","th-btn") : picture("settled")}</div></section>`);
 }
 function home() {
   const w = waiting()[0];
   return (
-    '<div id="home-next">' + homeNext() + "</div>" +
-    sec("Agents right now", working(data.working), w ? "" : link("agents", "See all agents")) +
-    sec(
+    region("board", () => '<div id="home-next">' + homeNext() + "</div>" +
+    sec("Agents right now", working(data.working), w ? "" : link("agents", "See all agents"))) +
+    region("recent", () => sec(
       "Recent sessions",
       join(data.recent, (s) =>
         row(
-          link(path("run", s.run), esc(s.role) + ": " + esc(s.summary)),
+          link(path("run", s.run), actor(s.role, s.tool) + ": " + esc(s.summary)),
           `<span class="sn-meta"><span>${date(s.ended_at, true)}</span>${mark(s.tool)}<span>${short(s.repo)}</span><span>told ${count(s.told, "lesson")}</span></span>`,
           `<div data-wrong="${esc(s.id)}"></div>`,
         ),
       ) || "No sessions read yet. Run <code>muninn learn</code> to read your sessions.",
-    ) +
-    sec("Did the lessons work?", summary(), link("lessons", "See all lessons"))
+    )) +
+    region("impact", () => sec("Did the lessons work?", summary(), link("lessons", "See all lessons")))
   );
 }
-const route = (l) => (l.always_on ? "always" : l.triggers.length ? "keyword" : "none");
+const route = (l) => (l.always_on ? "always" : (l.hasKeywords || l.triggers?.length) ? "keyword" : "none");
 const scope = (l) => (l.scope === "global" ? "every repo" : short(l.repo_id));
 const kept = (l) => date(l.keptAt || l.reviewed_at || l.updated_at);
 const why = (l) =>
-  `${esc(l.edit?.why || l.why || l.origin)} ${l.sessions ? "Seen in " + count(l.sessions, "session") + "." : l.evidence?.length ? count(l.evidence.length, "example") + "." : "No session count recorded."}`;
+  `${esc(uiReason(l.edit?.why || l.why || l.origin))} ${l.sessions ? "Seen in " + count(l.sessions, "session") + "." : (l.examples || l.evidence?.length) ? count(l.examples || l.evidence.length, "example") + "." : "No session count recorded."}`;
 function evidence(old, fresh = []) {
   const key = (q) => q.session + "|" + q.quote,
     keys = new Set(fresh.map(key));
@@ -356,7 +392,6 @@ async function prepare(l) {
     l.target = await api("lesson", { id: l.similar.id });
     if (here !== epoch) return;
     l.fresh = l.evidence;
-    main.innerHTML = '<p class="sn-card__say"><i class="sn-busy"></i> Preparing the wording for this edit…</p>';
     const draft = await post("fold-draft", { id: l.id, into: l.target.id }).catch(() => null);
     if (draft?.different) {
       l.target = null;
@@ -371,8 +406,12 @@ function addedTags(l, explain = false) {
   return tag(explain ? word("added", true) : "Added by an agent", "soft") +
     (l.checked_at ? "" : " " + tag("not checked yet", "outline"));
 }
+const actor = (name, tool) => esc(cap(agentName(name, tool)));
+const author = (name, tool) => /^(you|the engineer|person)$/i.test(name) ? "You"
+  : name === "Agent notes" ? name : name || tool ? actor(name, tool) : "";
+const uiReason = text => text === "The engineer said the agent got this wrong." ? "You said the agent got this wrong." : text;
 function byline(name, source) {
-  return [esc(name), mark(source.tool), date(source.created_at, true)].filter(Boolean).join(" · ");
+  return [actor(name, source.tool), mark(source.tool), date(source.created_at, true)].filter(Boolean).join(" · ");
 }
 function addedCards() {
   if (!data.added.length) return "";
@@ -383,7 +422,7 @@ function addedCards() {
       <div class="sn-card__kind">${byline(l.agent_name, l.added)}</div>
       <h3 class="sn-card__tell">${esc(l.text)}</h3>
       ${l.added.quote ? '<q>' + esc(l.added.quote) + '</q>' : ""}
-      <div class="sn-card__say"><b>Why:</b> ${esc(l.why)}<br>
+      <div class="sn-card__say"><b>Why:</b> ${esc(uiReason(l.why))}<br>
       <b>When:</b> ${word(route(l))}${l.triggers.length ? " (“" + esc(l.triggers.join("”, “")) + "”)" : ""}, in ${scope(l)}.</div>
       ${editing === l.id ? editor(l.text) : `<div class="sn-card__acts">${action("k", "Keep as is", "")}${action("e", "Edit the words", "quiet")}${action("d", "Remove")}${action("→", "Skip for now", "quiet")}</div>`}
     </article>`;
@@ -395,8 +434,8 @@ async function chooseAdded(k, lessonId, text) {
   const token = epoch;
   if (k === "e") {
     editing = l.id;
-    main.innerHTML = review();
-    $("#words").focus();
+    render();
+    $("#words").focus({preventScroll:true});
     return;
   }
   const action = { k: "check", d: "remove", save: "edit" }[k];
@@ -430,8 +469,9 @@ function review() {
   if (!l)
     return (
       top +
-      `<div class="sn-next"><div><h2 class="sn-next__say">Nothing left to review.</h2><p>${[...new Set(choices.map((c) => c.label))].map((label) => choices.filter((c) => c.label === label).length + " " + label.toLowerCase()).join(" ")}</p></div></div>`
+      `<div class="sn-next"><div><h2 class="sn-next__say">Nothing left to review.</h2><p>${[...new Set(choices.map((c) => c.label))].map((label) => choices.filter((c) => c.label === label).length + " " + label.toLowerCase()).join(" ") || "Suggestions will appear here after muninn reads your sessions."}</p></div>${picture("settled")}</div>`
     );
+  if (!l.ready) return top + (states.review?.lastCard ? `<div inert>${states.review.lastCard}</div>` : "") + addedCards();
   const t = l.target,
     delta = t ? diff(t.text, l.after) : null;
   const sessions = l.edit
@@ -441,15 +481,17 @@ function review() {
   const action = (k, label, style = "outline") =>
     btn(k, label + ' <span class="th-kbd">' + k.toUpperCase() + "</span>", style);
   const separate = separateWords(l, delta);
-  const attribution = l.youSaidThis ? tag("You said this", "soft")
-    : (sessions ? count(sessions, "session") + " said this." + (sessions > 1 ? " Shown as one suggestion." : "") : "") + ai;
+  const attribution = l.edit?.by?.startsWith("agent:") ? actor(l.edit.by, l.fresh[0]?.tool)
+    : !l.edit && l.added_by === "agent" ? actor(l.agent_name, l.evidence?.[0]?.tool)
+    : !l.edit && (l.youSaidThis || l.source === "own_words") ? tag("You said this", "soft")
+    : (sessions ? "Seen in " + count(sessions, "session") + "." + (sessions > 1 ? " Shown as one suggestion." : "") : "") + ai;
   let body = `<div class="sn-card__kind">${tag(kind(l), "outline")}${attribution}</div>`;
   if (l.payload) {
-    body += `<h2 class="sn-card__tell">${esc(l.title)}</h2>${esc(l.why)} This can be undone.${l.files ? join(l.files, (f) => `<h3 class="th-mono">${esc(f.file)}</h3>${compare("<pre>" + esc(f.before ?? "File does not exist") + "</pre>", "<pre>" + esc(f.after ?? "File removed") + "</pre>")}`) : "<p>The file could not be read. Check the repo and reload Review.</p>"}`;
+    body += `<h2 class="sn-card__tell">${esc(l.title)}</h2>${esc(uiReason(l.why))} This can be undone.${l.files ? join(l.files, (f) => `<h3 class="th-mono">${esc(f.file)}</h3>${compare("<pre>" + esc(f.before ?? "File does not exist") + "</pre>", "<pre>" + esc(f.after ?? "File removed") + "</pre>")}`) : "<p>The file could not be read. Check the repo and reload Review.</p>"}`;
   } else {
     body += `<h2 class="sn-card__tell">${t ? `${delta.added ? "This adds “" + esc(delta.added.length > 70 ? delta.added.slice(0, 68).replace(/ [^ ]*$/, "") + "…" : delta.added) + "” to" : "This shortens"} your lesson “${esc(t.text.length > 45 ? t.text.slice(0, 43).replace(/ [^ ]*$/, "") + "…" : t.text.replace(/\.$/, ""))}”, kept on ${kept(t)}.` : esc(l.after)}</h2>
  <div class="sn-card__say">${t ? "<b>What agents will be told:</b> the lesson below, with the new part.<br>" : ""}<b>When:</b> ${word(how.route)}${how.keywords.length ? " (“" + esc(how.keywords.join("”, “")) + "”)" : ""}, in ${how.global ? "every repo" : short((t || l).repo_id)}.<br>
- <b>Why:</b> ${l.edit ? esc(l.edit.why || l.origin) + (sessions ? " Seen in " + count(sessions, "session") + "." : "") : why(l)}</div>`;
+ <b>Why:</b> ${l.edit ? esc(uiReason(l.edit.why || l.origin)) + (sessions ? " Seen in " + count(sessions, "session") + "." : "") : why(l)}</div>`;
     if (t)
       body += compare(
         esc(t.text),
@@ -485,8 +527,8 @@ async function choose(k) {
   if (k === "e") {
     if (!l.payload) {
       editing = true;
-      main.innerHTML = review();
-      $("#words").focus();
+      render();
+      $("#words").focus({preventScroll:true});
     }
     return;
   }
@@ -549,15 +591,28 @@ async function undo() {
   await drawReview();
 }
 async function drawReview() {
-  const token = epoch;
-  await prepare(queue[0]);
-  if (token !== epoch || page !== "review") return;
-  shell();
-  main.innerHTML = review();
-  scrollTo(0, 0);
+  const next = queue[0];
+  if (!next || next.ready) return render();
+  const state = states.review = { loading:true, lastCard:main.querySelector("article.sn-card:not([data-added])")?.outerHTML };
+  const slow = setTimeout(() => {
+    if (states.review === state) { state.slow = true; render(); }
+  },1000);
+  render();
+  try { await prepare(next); }
+  catch { state.failed = true; }
+  finally {
+    clearTimeout(slow);
+    if (states.review === state) {
+      state.loading = state.slow = false;
+      delete state.lastCard;
+      render();
+    }
+  }
 }
 
 function result(l) {
+  if (!data.impact) return "";
+  if (data.impact.outdated) return states.impact?.failed ? "" : "Updating the result…";
   const p = data.impact.lessons.find((x) => x.id === l.id);
   if (l.off) return "Agents are no longer told this lesson.";
   if (l.added_by === "agent" && !l.checked_at) return "Waiting for you to check this lesson.";
@@ -574,11 +629,15 @@ const pending = (l) =>
   l.pendingEdit || data.suggestions.some((x) => (x.edit ? x.id === l.id : x.similar?.id === l.id));
 function lessons() {
   const list = data.lessons;
-  let html =
-    head("Lessons", "What your agents are told, when, and whether it stopped the problem.") +
-    `<div class="sn-card__tell">${summary()}</div>`;
+  return head("Lessons", "What your agents are told, when, and whether it stopped the problem.") +
+    region("impact", () => `<div class="sn-card__tell">${summary()}</div>`) +
+    region("lessons", () => lessonRows(list)) +
+    region("applied", () => lessonRows([], data.applied));
+}
+function lessonRows(list, applied = []) {
+  let html = "";
   for (const k of ["always", "keyword", "none", "file"]) {
-    const group = k === "file" ? data.applied : list.filter((l) => route(l) === k);
+    const group = k === "file" ? applied : list.filter((l) => route(l) === k);
     if (group.length)
       html += sec(
         word(k, true) + " · " + group.length,
@@ -586,18 +645,18 @@ function lessons() {
           k === "file"
             ? row(
                 esc(l.title),
-                esc(l.why) + " · " + short(l.repo_id) + " · " + date(l.decided_at),
+                esc(uiReason(l.why)) + " · " + short(l.repo_id) + " · " + date(l.decided_at),
                 btn("unapply", "Undo the change", "outline", l.id),
               )
             : link(
                 path("lesson", l.id),
-                `<div><div class="sn-lesson__words">${esc(l.text)}</div><div class="sn-row__sub">Why: ${why(l)} ${pending(l) ? "<b>1 suggested edit waits in Review.</b>" : ""}</div><div class="sn-meta">${addedTags(l)} ${scope(l)} · ${l.added_by === "agent" && !l.checked_at ? "Added" : "Kept"} ${kept(l)} ${join([...new Set([...l.toldTools, ...l.evidence.map((q) => q.tool)])], (t) => mark(t))}</div></div><div class="sn-lesson__work">${result(l)}</div>`,
+                `<div><div class="sn-lesson__words">${esc(l.text)}</div><div class="sn-row__sub">Why: ${why(l)} ${pending(l) ? "<b>1 suggested edit waits in Review.</b>" : ""}</div><div class="sn-meta">${addedTags(l)} ${scope(l)} · ${l.added_by === "agent" && !l.checked_at ? "Added" : "Kept"} ${kept(l)} ${join(l.tools, (t) => mark(t))}</div></div><div class="sn-lesson__work">${result(l)}</div>`,
                 "sn-lesson",
               ),
         ),
       );
   }
-  return html + (!list.length && !data.applied.length ? link("review", "Keep the first lessons", "th-btn") : "");
+  return html + (list === data.lessons && !list.length ? `<section class="th-empty"><div><h2>No lessons kept yet.</h2>${link("review", "Review suggestions", "th-btn")}</div>${picture("sit")}</section>` : "");
 }
 function lesson() {
   const l = data.lesson,
@@ -620,7 +679,7 @@ function lesson() {
     '</p><div class="th-cap">Lesson · ' +
     scope(l) +
     " " +
-    (l.youSaidThis ? tag("You said this", "soft") : ai) +
+    (l.added ? "" : l.youSaidThis || l.source === "manual" || l.source === "own_words" ? tag("You said this", "soft") : ai) +
     "</div>" +
     head(esc(l.text)) +
     (l.added ? `<div class="sn-meta">${addedTags(l, true)} ${byline(l.agent_name, l.added)}</div>` : "") +
@@ -642,7 +701,7 @@ function lesson() {
     ) +
     sec(
       "Did it work?",
-      result(l) +
+      region("impact", () => result(l)) +
         (strip
           ? `<div class="strip">${strip}</div><div class="sn-row__sub">One mark per session, oldest first. Tall marks show the problem came back.</div>`
           : "") +
@@ -650,7 +709,7 @@ function lesson() {
     ) +
     sec(
       "Changes",
-      join(l.history, (h) => row(esc(h.text), esc(h.why), (h.by ? esc(h.by === "person" ? "You" : h.by.replace(/^agent:/, "")) + " · " : "") + date(h.decided_at, true))) || "No edits kept yet.",
+      join(l.history, (h) => row(esc(h.text), esc(uiReason(h.why)), (h.by ? esc(/^learn(:|$)/.test(h.by) ? "The LLM" : h.by === "person" ? "You" : cap(agentName(h.by))) + " · " : "") + date(h.decided_at, true))) || "No edits kept yet.",
     ) +
     evidence(l.evidence)
   );
@@ -658,9 +717,9 @@ function lesson() {
 function connections() {
   const s = data.settings;
   return (
-    head("Connections", "How each tool gets your lessons, and whether that is working.") +
+    head("Connections", "How agents in each tool get your lessons, and whether that is working.") +
     sec(
-      "Who writes muninn's notes and lessons",
+      "The LLM that writes muninn's notes and lessons",
       '<div class="sn-writer">' +
         join(s.writerStates, ({ name, label, state }) => {
           const u = s.usage.find(x => x.provider === (name === "api" ? "api:" + s.apiProvider : name));
@@ -722,7 +781,7 @@ function settings() {
   const segment = (key, vals) =>
     `<div class="th-seg">${join(vals, (n) => `<button data-action="${key}" data-value="${n}" aria-pressed="${s[key] === n}">${n}</button>`)}</div>`;
   const groups = {
-    writers: "AI writer",
+    writers: "LLM",
     budget: "Lessons",
     repos: "Repos muninn reads",
     privacy: "Privacy",
@@ -766,7 +825,7 @@ function settings() {
                   ) +
                   setting(
                     "Writing notes",
-                    "The first available writer receives session excerpts to write notes, lessons and answers.",
+                    "The first available LLM receives session excerpts to write notes, lessons and answers.",
                   )
                 : setting(
                     repo ? short(repo) : "All repos",
@@ -796,24 +855,24 @@ const receipt = a => `<div class="sn-toast" role="status">Sent at ${clock(a.sent
 function answerCard(a, home = false) {
   const i = waiting().findIndex(w => w.repo === a.repo && w.noteBranch === a.noteBranch && w.who === a.who);
   const heading = home
-    ? `<div class="th-cap">Next · waiting for you</div><h1 class="sn-next__say">${a.name ? "The " + esc(a.name) + " asks: " : ""}${esc(a.doing)}</h1>`
-    : `<div class="sn-agent__role">${esc(a.name)} ${agentTool(a.tool)} ${tag("Waiting for you")}</div>`;
-  return `<div class="${home ? "sn-next" : "sn-agent sn-agent--you"}" id="question-${i}"><div>${heading}
+    ? `<div class="th-cap">Next · waiting for you</div><h1 class="sn-next__say">${a.name ? actor(a.name, a.tool) + " asks: " : ""}${esc(a.doing)}</h1>`
+    : `<div class="sn-agent__role">${actor(a.name, a.tool)} ${agentTool(a.tool)} ${tag("Waiting for you")}</div>`;
+  return `<div class="${home ? "sn-next" : "sn-agent sn-agent--you"}" id="question-${i}" data-note="${esc(JSON.stringify([a.repo,a.who,a.at]))}"><div>${heading}
     <div class="sn-agent__task">${home ? agentTool(a.tool) + " " : ""}${esc(a.task || "No task recorded.")}</div>${meta(a)}
     ${home ? "" : `<div class="sn-agent__note">${esc(a.doing)} <span class="th-soft">${age(a.at)}</span></div>`}
     ${a.sent ? receipt(a) : `<div class="sn-answer" data-question="${i}">
       ${a.options?.length ? '<div class="sn-choices">' + join(a.options,o => btn("pick-answer",esc(o),"outline",o)) + '</div>' : ""}
-      <textarea maxlength="8000" required aria-label="Your answer to the ${esc(a.name)}" placeholder="${a.options?.length ? "Or write your own answer" : "Your answer"}"></textarea>
-      <div class="sn-choices">${btn("send-answer","Send to the " + esc(a.name),"")}${btn("copy-answer","Copy the answer","quiet")}${home ? link("agents","See all agents") : ""}</div>
+      <textarea maxlength="8000" required aria-label="Your answer to ${esc(agentName(a.name, a.tool))}" placeholder="${a.options?.length ? "Or write your own answer" : "Your answer"}"></textarea>
+      <div class="sn-choices">${btn("send-answer","Send to " + esc(agentName(a.name, a.tool)),"")}${btn("copy-answer","Copy the answer","quiet")}${home ? link("agents","See all agents") : ""}</div>
       <span class="th-soft">It gets your answer the next time it acts, or when it checks for answers.</span></div>`}
     </div>${home ? "" : '<div class="sn-agent__side">Waiting ' + duration(a.at) + "</div>"}</div>`;
 }
 const above = (i = 0, label = "Waiting for you, above") => btn("above",label,"quiet",i);
 function agentCard(a) {
-  if (a.state === "waiting") return `<div class="sn-quiet-line"><b>${esc(a.name)}</b> ${agentTool(a.tool)} is waiting for you. ${above(a.question,"Its question is above")}</div>`;
+  if (a.state === "waiting") return `<div class="sn-quiet-line"><b>${actor(a.name, a.tool)}</b> is waiting for you. ${agentTool(a.tool)} ${above(a.question,"Its question is above")}</div>`;
   const state = a.state === "done" ? "Done" : a.state === "quiet" ? "No news for " + duration(a.at) : a.state === "blocked"
-    ? (/wait.*review/i.test(a.doing) ? "Waiting for the reviewer" : "Blocked: " + esc(a.doing)) : "Working";
-  return `<div class="sn-agent"><div><div class="sn-agent__role">${esc(a.name)} ${a.sub ? word("sub") : ""} ${agentTool(a.tool)} <span class="sn-state">${state}</span></div>
+    ? (/wait.*review/i.test(a.doing) ? "Waiting for the review agent" : "Blocked: " + esc(a.doing)) : "Working";
+  return `<div class="sn-agent"><div><div class="sn-agent__role">${actor(a.name, a.tool)} ${a.sub ? word("sub") : ""} ${agentTool(a.tool)} <span class="sn-state">${state}</span></div>
     <div class="sn-agent__task">${esc(a.task || "No task recorded.")}</div>${meta(a)}
     ${a.delivered ? receipt(a) : a.doing ? `<div class="sn-agent__note">${state.startsWith("Blocked:") ? "" : esc(a.doing)} <span class="th-soft">${age(a.at)}</span></div>` : '<div class="sn-meta">No note yet.</div>'}</div>
     <div class="sn-agent__side">${a.state === "quiet" ? "" : a.start ? (a.state === "done" ? "Worked " : a.state === "blocked" ? "Started " : "Working ") + duration(a.start,a.state === "done" ? a.at : Date.now()) + (a.state === "blocked" ? " ago" : "") : "Start not recorded"}</div></div>`;
@@ -849,10 +908,10 @@ function taskView(b) {
     const list = b.tasks.filter(t => t.status === state), n = list.filter(t => t.waiting).length;
     return sec(title + " · " + count(list.length,"task"),join(list,t =>
       `<div class="sn-task"><div class="sn-task__top"><div><div class="sn-task__title">${esc(t.title)}</div>
-        ${t.holder ? '<div class="sn-meta">Claimed by the ' + esc(t.holder) + " · " + when(t.claimed) + "</div>" : ""}${meta(t)}</div>
+        ${t.holder ? '<div class="sn-meta">Claimed by ' + esc(t.holder) + " · " + when(t.claimed) + "</div>" : ""}${meta(t)}</div>
         <div class="sn-row__side">${t.waiting ? above(t.question) : labels[state]}</div></div>
-        ${t.notes.length ? `<details><summary>${count(t.notes.length,"note")}</summary><ul class="sn-thread">${join(t.notes,n => `<li><b>${esc(n.who)}, ${clock(n.at)}</b> ${esc(n.text)}</li>`)}</ul></details>` : ""}</div>`),
-      state === "expired" && list.length ? "Nothing to do: the coordinator hands these on" : n ? above(list.find(t => t.waiting).question,n + " of them waiting for you") : "");
+        ${t.notes.length ? `<details><summary>${count(t.notes.length,"note")}</summary><ul class="sn-thread">${join(t.notes,n => `<li><b>${actor(n.who)}, ${clock(n.at)}</b> ${esc(n.text)}</li>`)}</ul></details>` : ""}</div>`),
+      state === "expired" && list.length ? "Nothing to do: the coordinator agent hands these on" : n ? above(list.find(t => t.waiting).question,n + " of them waiting for you") : "");
   });
 }
 let byTask = false;
@@ -864,44 +923,43 @@ function boardBody(b) {
 function agents() {
   const b = data.board;
   return head("Agents","Who is working now and in the last day, across repos. What needs you comes first.") +
-    (b.waiting.length ? sec("Waiting for you · " + count(b.waiting.length,"agent"),join(b.waiting,a => answerCard(a))) : "") +
-    '<div id="clashes">' + warnings() + '</div>' + (!b.hasRuns && !b.agents.length && !b.tasks.length ?
-      '<section class="th-empty"><div class="th-empty__text"><h2>No runs yet.</h2><p>A run shows here when an agent starts in a repo muninn reads. Teams of agents that start each other show as one run, with lines between them.</p><p>See which repos muninn reads</p><code>muninn ui --repos</code></div></section>' : "") +
+    region("board", () => b.waiting.length ? sec("Waiting for you · " + count(b.waiting.length,"agent"),join(b.waiting,a => answerCard(a))) : "") + region("worktrees", warnings) + region("board", () => (!b.hasRuns && !b.agents.length && !b.tasks.length ?
+      '<section class="th-empty"><div class="th-empty__text"><h2>No runs yet.</h2><p>A run shows here when an agent starts in a repo muninn reads. Teams of agents that start each other show as one run, with lines between them.</p><p>See which repos muninn reads</p><code>muninn ui --repos</code></div>' + picture("sit") + '</section>' : "") +
     '<div id="board-body">' + boardBody(b) + '</div>' +
-    sec("Last day",join(b.last,r => row(when(r.start) + " · " + short(r.repo) + " · " + esc(r.branch || "Branch not recorded") + " · " + esc(r.roles.join(", ")), "", duration(r.start,r.end),path("run",r.id))) || "No runs finished in the last day.");
+    sec("Last day",join(b.last,r => row(when(r.start) + " · " + short(r.repo) + " · " + esc(r.branch || "Branch not recorded") + " · " + esc(r.roles.join(", ")), "", duration(r.start,r.end),path("run",r.id))) || "No runs finished in the last day."), true);
 }
 function lanes(r) {
   const start = Date.parse(r.start), span = Math.max(1,Date.parse(r.end)-start);
   const pct = v => Math.max(0,Math.min(100,100*(v-start)/span));
   return `<div class="sn-axis"><span></span><div class="sn-axis__ticks"><span>0 min</span><span>${duration(r.start,r.end)}</span></div></div>
-    <div class="sn-lanes">${join(r.lanes,l => `<div class="sn-lane"><div class="sn-lane__name">${esc(l.role)} ${l.sub ? word("sub") : agentTool(l.tool)}</div><div class="sn-lane__track">
+    <div class="sn-lanes">${join(r.lanes,l => `<div class="sn-lane"><div class="sn-lane__name">${actor(l.role, l.tool)} ${l.sub ? word("sub") : agentTool(l.tool)}</div><div class="sn-lane__track">
     ${join(l.segments,s => `<i class="${s.kind === "tick" ? "sn-mark" : "sn-seg sn-seg--" + s.kind}" style="left:${pct(s.start)}%;${s.kind === "tick" ? "" : "width:" + (pct(s.end)-pct(s.start)) + "%"}"></i>`)}</div></div>`)}</div>
     <div class="sn-key"><span><i class="sn-seg--work"></i>working</span><span><i class="sn-seg--wait"></i>waiting</span><span><i class="sn-seg--back"></i>fixing after a send-back</span><span><i class="sn-tick"></i>${word("back")}</span><span><i class="sn-seg--sub"></i>${word("sub")}</span></div>`;
 }
 function run() {
   const r = data.run;
   if (!r) return head("Run unavailable", link("agents", "See recent runs"));
-  const names = r.lanes.filter(l => !l.sub).map(l => l.role);
+  const names = r.lanes.filter(l => !l.sub).map(l => agentName(l.role, l.tool));
   const who = cap(new Intl.ListFormat("en-GB").format(names) || "agents");
   const took = duration(r.start,r.end) + (r.going ? " so far" : "");
   const cost = !r.tokensIn && !r.tokensOut && !r.cost ? "Cost unavailable because usage was not recorded" : r.unpriced || r.cost == null ? "Price not recorded for every model" : "About $" + r.cost.toFixed(2);
   const back = r.problems.filter(h => h.back);
   const why = join([...new Set(back.map(h => h.from))], role => {
     const n = back.filter(h => h.from === role).length;
-    return ` The ${esc(role)} sent work back ${n === 1 ? "once" : n + " times"}.`;
+    return ` ${actor(role)} sent work back ${n === 1 ? "once" : n + " times"}.`;
   });
   const tokens = r.tokensIn + r.tokensOut;
   const facts = [["Started",when(r.start)],["Took",took],["Cost",cost],["Tokens",tokens ? tokens.toLocaleString() : "Usage not recorded"],["Agents",count(r.agents-r.subs,"agent") + (r.subs ? " and " + count(r.subs,"subagent") : "")]];
   const corrections = r.records.filter(x => x.kind === "correction"), decisions = r.records.filter(x => x.kind === "decision");
-  const records = xs => join(xs,x => row(esc(x.text),esc(x.who),when(x.at)));
+  const records = xs => join(xs,x => row(esc(x.text),author(x.who, x.tool),when(x.at)));
   return "<p>" + link("agents","‹ Agents") + "</p>" + '<div class="th-cap">Run · ' + short(r.repo) + "</div>" +
     head(esc(who) + (r.going ? names.length === 1 ? " has worked " : " have worked " : " worked ") + took + (r.branch ? " on " + esc(r.branch) : "") + "." + why + " " + cost + ".") +
     '<div class="th-facts">' + join(facts,([label,v]) => `<div><span class="th-cap">${label}</span><b>${esc(v)}</b></div>`) + "</div>" +
     '<p class="th-soft">Tokens: what agents read and wrote.' + (tokens ? " They read " + r.tokensIn.toLocaleString() + (r.tokensIn === 1 ? " token" : " tokens") + " and wrote " + r.tokensOut.toLocaleString() + (r.tokensOut === 1 ? " token" : " tokens") + "." : "") + "</p>" +
-    sec("What went wrong",join(r.problems,h => row("The " + esc(h.from) + (h.back ? " sent the work back to the " + esc(h.to) : " made a fix after approval") + ".",esc(h.reason),clock(h.at))) +
+    sec("What went wrong",join(r.problems,h => row(actor(h.from) + (h.back ? " sent the work back to " + esc(agentName(h.to)) : " made a fix after approval") + ".",esc(h.reason),clock(h.at))) +
       records(corrections) + '<p class="th-soft">' + (!r.problems.some(h => !h.back) ? "No fixes after approval. " : "") + (!corrections.length ? "No corrections from you." : "") + "</p>") +
     sec("Who worked when",lanes(r),"One lane per role, side by side in time") +
-    sec("What muninn told each agent",r.told.length ? `<div class="sn-scroll"><table class="sn-table"><thead><tr><th>Agent</th><th>Told</th><th>When</th><th>Did it help?</th></tr></thead><tbody>${join(r.told,t => `<tr><td>${esc(t.role)}</td><td>${esc(t.text)}</td><td>${t.start ? "At the start" : (t.keyword && t.keyword !== "(asked)" ? "When “" + esc(t.keyword) + "” came up, " : "") + clock(t.at)}</td><td>${esc(t.help)}</td></tr>`)}</tbody></table></div>` : "No lessons recorded for this run.") +
+    sec("What muninn told each agent",r.told.length ? `<div class="sn-scroll"><table class="sn-table"><thead><tr><th>Agent</th><th>Told</th><th>When</th><th>Did it help?</th></tr></thead><tbody>${join(r.told,t => `<tr><td>${actor(t.role, t.tool)}</td><td>${esc(t.text)}</td><td>${t.start ? "At the start" : (t.keyword && t.keyword !== "(asked)" ? "When “" + esc(t.keyword) + "” came up, " : "") + clock(t.at)}</td><td>${esc(t.help)}</td></tr>`)}</tbody></table></div>` : "No lessons recorded for this run.") +
     join(r.lanes,l => {
       const step = s => {
         const wrong = `<div data-wrong="${esc(s.session)}" data-step="${esc(s.at + " · " + s.text)}"></div>`;
@@ -910,7 +968,7 @@ function run() {
       };
       // Long lanes show their first steps and fold the rest.
       const shown = l.steps.slice(0, 15), rest = l.steps.slice(15);
-      return sec(esc(cap(l.role)) + ", step by step",(join(shown,step) +
+      return sec(actor(l.role, l.tool) + ", step by step",(join(shown,step) +
         (rest.length ? `<details class="sn-fold"><summary>Show ${count(rest.length,"more step")}</summary>${join(rest,step)}</details>` : "")) ||
         "No individual steps recorded.","Steps grouped, long waits folded");
     }) +
@@ -924,12 +982,12 @@ function warnings() {
   const one = c => {
     const first = esc(c.first), second = esc(c.second);
     const status = c.firstDirty ? "Neither change is committed." : c.secondDirty
-      ? `The ${first}'s change is committed, the ${second}'s isn't.` : "Both changes are committed.";
+      ? `${cap(first)}'s change is committed, ${second}'s isn't.` : "Both changes are committed.";
     return `<section class="sn-warning"><div class="th-soft">${short(c.repo)} · ${esc(c.branch)}</div>
-      <b>The ${first} and the ${second} both changed <span class="sn-code">${esc(c.file)}</span>${c.count > 1 ? " and " + count(c.count - 1,"other file") : ""}.</b>
+      <b>${cap(first)} and ${second} both changed <span class="sn-code">${esc(c.file)}</span>${c.count > 1 ? " and " + count(c.count - 1,"other file") : ""}.</b>
       <p>${status} Merging both may clash.</p><div role="status">${sentOrders.has(c.id) || c.sent
-        ? `Sent. The coordinator will merge the ${first}'s change, then the ${second}'s.`
-        : c.branch ? btn("merge-order",`Ask the coordinator to merge the ${first}'s first`,"outline",c.id)
+        ? `Sent. The coordinator agent will merge ${first}'s change, then ${second}'s.`
+        : c.branch ? btn("merge-order",`Ask the coordinator agent to merge ${first}'s first`,"outline",c.id)
         : "Can't record a decision because neither worktree has a branch."}</div></section>`;
   };
   return join(all.slice(0, 2), one) + (all.length > 2 ? `<details class="sn-fold"><summary>Show ${all.length - 2} more ${all.length === 3 ? "clash" : "clashes"}</summary>${join(all.slice(2), one)}</details>` : "");
@@ -944,9 +1002,9 @@ const folder = t => {
 function changed(t) {
   const changes = [];
   if (t.committed == null) changes.push("Git couldn't compare commits.");
-  else if (t.committed.length) changes.push(count(t.committed.length,"file") + " changed, committed");
+  else if (t.committed) changes.push(count(t.committed,"file") + " changed, committed");
   if (t.uncommitted == null) changes.push("Git couldn't read uncommitted changes.");
-  else if (t.uncommitted.length) changes.push(count(t.uncommitted.length,"file") + " changed, not committed");
+  else if (t.uncommitted) changes.push(count(t.uncommitted,"file") + " changed, not committed");
   return changes.join("<br>") || "None";
 }
 function worktreeTable(trees) {
@@ -957,16 +1015,16 @@ function worktreeTable(trees) {
     const file = clash?.file, other = clash && trees.find(x => x.path === clash.paths.find(p => p !== t.path));
     return `<tr><td><span class="sn-wt" title="${esc(t.path)}">${t.main ? "Main checkout" : folder(t)}</span><div class="th-soft">${short(t.repo)}</div></td>
       <td><span class="sn-code">${t.branch ? esc(t.branch) : "No branch, at " + esc(t.head)}</span>${t.off ? '<div class="th-soft">off ' + esc(t.off) + '</div>' : ""}</td>
-      <td>${t.agent ? esc(t.agent.role) + " " + agentTool(t.agent.tool) : "No agent activity recorded in the last 24 hours"}</td>
+      <td>${t.agent ? actor(t.agent.role, t.agent.tool) + " " + agentTool(t.agent.tool) : "No agent activity recorded in the last 24 hours"}</td>
       <td>${changed(t)}${other ? `<div class="th-soft">${esc(file)} also changed in ${folder(other)}</div>` : ""}</td>
       <td>${t.behind == null ? "Git couldn't compare the branches." : count(t.behind,"commit") + (mainOnly ? "" : " behind " + esc(t.base))}</td></tr>`;
   });
   return sec("Worktrees · " + trees.filter(t => !t.main).length + ", plus main checkouts",
     table(["Worktree","Branch","Agent","Changes",mainOnly ? "Behind main" : "Behind default branch"],rows,[22,20,18,22,18]) +
     ((left, show) => join(left.slice(0, 2), show) + (left.length > 2 ? `<details class="sn-fold"><summary>Show ${left.length - 2} more leftover ${left.length === 3 ? "worktree" : "worktrees"}</summary>${join(left.slice(2), show)}</details>` : ""))(trees.filter(t => t.command), t => {
-      const left = [t.uncommitted?.length && count(t.uncommitted.length,"uncommitted file"), t.ahead && count(t.ahead,"commit") + " outside " + esc(t.base)].filter(Boolean);
+      const left = [t.uncommitted && count(t.uncommitted,"uncommitted file"), t.ahead && count(t.ahead,"commit") + " outside " + esc(t.base)].filter(Boolean);
       return `<section class="sn-warning"><b>${folder(t)} was left with ${left.join(" and ")}.</b>
-        <p>No agent activity was recorded here in the last 24 hours. ${t.behind ? "It is " + count(t.behind,"commit") + " behind " + esc(t.base) + ". " : ""}Check whether the changes are still needed before removing the worktree.${t.uncommitted?.length ? " Git refuses to remove a worktree with uncommitted changes." : ""}</p>
+        <p>No agent activity was recorded here in the last 24 hours. ${t.behind ? "It is " + count(t.behind,"commit") + " behind " + esc(t.base) + ". " : ""}Check whether the changes are still needed before removing the worktree.${t.uncommitted ? " Git refuses to remove a worktree with uncommitted changes." : ""}</p>
         <p class="sn-code">${esc(t.command)}</p>${btn("copy","Copy the command","outline",t.command)}</section>`;
     }), "Where each agent works. Lessons for a repo reach all its worktrees.");
 }
@@ -974,19 +1032,19 @@ function branches() {
   const p = data.plan;
   if (!p) {
     const trees = data.worktrees?.trees || [];
-    const rows = join(data.branches,b => {
+    const rows = join(data.branches || [],b => {
       const n = trees.filter(t => t.repo === b.repo_id && t.off === b.branch).length;
       return `<tr><td>${link(path("branches",b.repo_id,b.branch),'<span class="sn-code">' + esc(b.branch) + '</span>')}
         <div class="th-soft">${short(b.repo_id)}${n ? " · " + count(n,"worktree") + " off this branch" : ""}</div></td>
-        <td>${esc(b.goal || "No goal recorded yet.")}</td><td>${b.note_at ? ([esc(b.who),agentTool(b.tool)].filter(Boolean).join(" ") || "Author not recorded") + " · " + when(b.note_at) + '<div class="th-soft">' + esc(b.text) + '</div>' : "No note recorded yet."}</td></tr>`;
+        <td>${esc(b.goal || "No goal recorded yet.")}</td><td>${b.note_at ? ([author(b.who, b.tool),agentTool(b.tool)].filter(Boolean).join(" ") || "Author not recorded") + " · " + when(b.note_at) + '<div class="th-soft">' + esc(b.text) + '</div>' : "No note recorded yet."}</td></tr>`;
     });
     return head("Branches","The plans agents keep for each branch. Only agents change them.") +
-      (rows ? '<div class="sn-sec">' + table(["Branch","Goal","Last note"],rows,[26,44,30]) + '</div>' :
-        '<section class="th-empty"><div class="th-empty__text"><h2>No branch plans yet.</h2><p>A plan starts when an agent leaves its first note on a branch.</p></div></section>') +
-      warnings() + (!data.worktrees ? '<div id="reading-worktrees" class="sn-skel" aria-busy="true" aria-label="Reading worktrees"></div>' : trees.length ? worktreeTable(trees) : "");
+      region("branches", () => rows ? '<div class="sn-sec">' + table(["Branch","Goal","Last note"],rows,[26,44,30]) + '</div>' :
+        '<section class="th-empty"><div class="th-empty__text"><h2>No branch plans yet.</h2><p>A plan starts when an agent leaves its first note on a branch.</p></div>' + picture("sit") + '</section>') +
+      region("worktrees", () => warnings() + (trees.length ? worktreeTable(trees) : ""));
   }
   const x = p.plan;
-  const by = i => `<span class="sn-by">${[esc(i.who),agentTool(i.tool)].filter(Boolean).join(" ") || "Author not recorded"} · ${date(i.at || i.created_at,true)}</span>`;
+  const by = i => `<span class="sn-by">${[author(i.who, i.tool),agentTool(i.tool)].filter(Boolean).join(" ") || "Author not recorded"} · ${date(i.at || i.created_at,true)}</span>`;
   const list = (items,empty) => items.length ? "<ul>" + join(items,i => `<li>${esc(i.text)} ${by(i)}</li>`) + "</ul>" : "<p>" + empty + "</p>";
   const updates = [...(x.status ? [x.status] : p.handoff ? [p.handoff] : []), ...p.notes].sort((a,b) => b.at.localeCompare(a.at));
   return link("branches","‹ Branches") +
@@ -1000,10 +1058,10 @@ function branches() {
     sec("Runs on this branch",((runRow) => join(p.runs.slice(0, 8),runRow) +
       (p.runs.length > 8 ? `<details class="sn-fold"><summary>Show ${count(p.runs.length - 8,"earlier run")}</summary>${join(p.runs.slice(8),runRow)}</details>` : ""))(r => row((r.going ? "Now" : when(r.start)) + " · " +
       duration(r.start,r.going ? Date.now() : r.end) + (r.going ? " so far" : ""),count(r.agents,"agent"),"",path("run",r.id))) || "No runs recorded.") +
-    sec("Decisions on this branch",join(data.records,r => row(
+    region("records", () => sec("Decisions on this branch",join(data.records,r => row(
       tag(r.kind === "decision" ? word("decision") : esc(r.kind),"soft") + " " + esc(r.text),
-      esc(r.why) + (r.quote ? "<br><q>" + esc(r.quote) + "</q>" : ""),by(r)
-    )) || "No decisions recorded in the last 7 days.") +
+      esc(uiReason(r.why)) + (r.quote ? "<br><q>" + esc(r.quote) + "</q>" : ""),by(r)
+    )) || "No decisions recorded in the last 7 days.")) +
     sec("In the repo",p.fileOn ? "muninn also writes this plan to PLAN.md on the branch." : "This plan stays in muninn.") + "</aside></div>";
 }
 function ask() {
@@ -1014,8 +1072,8 @@ function ask() {
       thread ? link("ask", "Start a new question") : "",
     ) +
     `<form class="sn-askin"><input aria-label="Your question" required placeholder="Your question" autocomplete="off"><button class="th-btn">Ask</button></form>
- <div class="sn-meta">${["Why did the reviewer send work back yesterday?", "Which lessons does Codex get?"].map((q) => btn("example", q, "quiet", q)).join("")}</div><div id="answer">${join(thread?.turns || [], answer)}</div>` +
-    sec(
+ <div class="sn-meta">${["Why did the review agent send work back yesterday?", "Which lessons does a Codex agent get?"].map((q) => btn("example", q, "quiet", q)).join("")}</div><div id="answer">${id ? region("thread", () => join(thread.turns, answer)) : ""}</div><div id="answer-extra"></div>` +
+    region("threads", () => sec(
       "Past questions",
       join(data.threads, (t) =>
         row(
@@ -1024,7 +1082,7 @@ function ask() {
           btn("delete", "Delete thread", "quiet", t.id),
         ),
       ) || "No past questions.",
-    )
+    ))
   );
 }
 function answer(t) {
@@ -1039,116 +1097,270 @@ async function askNow() {
     q = input.value.trim(),
     here = epoch;
   if (!q) return;
-  const out = $("#answer");
+  const out = $("#answer-extra");
   input.disabled = true;
-  out.insertAdjacentHTML(
-    "beforeend",
-    '<p id="thinking"><i class="sn-busy"></i> Reading lessons, sessions and branch plans…</p>',
-  );
+  out.textContent = "";
+  const slow = setTimeout(() => {
+    if (here === epoch) update(out, `<p id="thinking" class="sn-loading sn-progress" role="status">${picture("run")} Still loading the answer…</p>`);
+  },1000);
   try {
-    const a = await post("answer", { q, repo, thread: thread?.id });
+    const a = await post("answer", { q, repo, thread: id || undefined });
     if (epoch !== here) return;
-    if (id === a.thread) await load();
+    input.value = "";
+    if (id === a.thread) await refresh(["thread","threads"]);
     else location.hash = path("ask", a.thread);
-  } catch {
+  } catch (e) {
+    if (epoch !== here || /took too long/.test(e.message)) throw e;
     const hits = await api("ask", { q });
+    if (epoch !== here) return;
     out.insertAdjacentHTML(
       "beforeend",
       sec(
         "Search results",
-        "No AI available to write an answer. " +
+        "No LLM available to write an answer. " +
           link("connections", "Check connections") +
           (join(hits, (h) => row(esc(h.text), esc(h.where))) || "<p>No matches in your lessons or notes.</p>"),
       ),
     );
   } finally {
+    clearTimeout(slow);
     input.disabled = false;
+    if (here === epoch && document.activeElement === document.body) input.focus({preventScroll:true});
     out.querySelector("#thinking")?.remove();
   }
 }
 const views = { home, agents, run, review, lessons, lesson, branches, connections, settings, ask };
-async function load() {
-  const token = ++epoch;
-  queue = [];
+// Match stable siblings before changing text. An edit can insert a form without
+// replacing the sections below it, their open details, or a draft in another row.
+function update(root, html) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const key = n => n.nodeName + ":" + (n.dataset?.note || n.id || n.dataset?.part || n.dataset?.added ||
+    n.dataset?.action || n.getAttribute?.("href") || n.classList?.[0] || "");
+  function sync(parent, next) {
+    let old = parent.firstChild;
+    for (const fresh of [...next.childNodes]) {
+      if (!old || key(old) !== key(fresh)) {
+        let match = old?.nextSibling;
+        while (match && key(match) !== key(fresh)) match = match.nextSibling;
+        if (!match) { parent.insertBefore(fresh, old); continue; }
+        while (old !== match) { const discard = old; old = old.nextSibling; discard.remove(); }
+      }
+      if (old.nodeType === 3) {
+        if (old.data !== fresh.data) old.data = fresh.data;
+      } else if (!old.matches("textarea,input") && old.dataset?.pose !== "run" &&
+        !(old.dataset?.wrong && old.dataset.wrong === fresh.dataset.wrong && old.dataset.step === fresh.dataset.step)) {
+        for (const a of [...old.attributes])
+          if (!fresh.hasAttribute(a.name) && !["open","data-working","disabled","aria-busy"].includes(a.name)) old.removeAttribute(a.name);
+        for (const a of fresh.attributes)
+          if (old.getAttribute(a.name) !== a.value) {
+            old.setAttribute(a.name, a.value);
+            if (a.name === "class" && old.dataset?.working) old.classList.add("sn-working");
+          }
+        if (!old.isEqualNode(fresh) && !["key-result","answer-extra"].includes(old.id)) sync(old, fresh);
+      }
+      old = old.nextSibling;
+    }
+    while (old) { const discard = old; old = old.nextSibling; discard.remove(); }
+  }
+  sync(root, template.content);
+  for (const svg of root.querySelectorAll('[data-pose="run"]')) {
+    if (!svg.started) { svg.started = true; hare.start(svg); }
+  }
+}
+const pages = new Map();
+let states = {}, requests = {}, current, previousParts;
+const names = {
+  base:"the page", board:"agent activity", recent:"recent sessions", impact:"lesson results",
+  lessons:"lessons", applied:"file changes", worktrees:"worktrees", branches:"branch plans",
+  plan:"the plan", records:"decisions", run:"the run", lesson:"the lesson", thread:"the answer",
+  threads:"past questions", review:"suggestions",
+};
+function region(key, draw, extra = false) {
+  const state = states[key];
+  if (!state) return draw();
+  const ready = data[key] !== undefined;
+  if (extra && !ready) return "";
+  const { failed, slow, blocks, silent, loading } = state;
+  const busyLine = !silent && (slow || (ready || state.previous) && loading);
+  const row = { lessons:76, worktrees:page === "agents" ? 16 : 60, board:56, recent:48, impact:16, review:92 }[key] || 40;
+  let message = "";
+  if (!extra && failed) {
+    const full = !ready && key === primaryPart();
+    const reason = full ? "This page could not load. Nothing was changed." : "Couldn't load " + names[key] + ".";
+    message = `<div class="sn-line" role="alert">${reason} ${btn("retry-part","Retry","outline",key)}</div>`;
+  }
+  if (!extra && slow && !silent) message = `<div class="sn-loading" role="status">${picture("run")} Still loading ${names[key]}…</div>`;
+  const content = ready ? draw() : failed ? "" : state.previous ? `<div inert>${state.previous}</div>` :
+    `<div class="sn-wait" style="--reserve:${row*3+48}px;--row:${row}px">${blocks ? '<div class="sn-skel"></div>'.repeat(3) : ""}</div>`;
+  return `<div data-part="${key}" class="sn-part${busyLine ? " sn-progress" : ""}${state.arrived && !content.includes("sn-hare") && !content.includes("th-empty") ? " sn-arrive" : ""}" aria-busy="${loading}">${message}${content}</div>`;
+}
+function primaryPart() {
+  return { run:"run", lesson:"lesson", settings:"base", connections:"base", review:"review", branches:id && "plan" }[page];
+}
+function render() {
+  shell();
+  const standalone = primaryPart();
+  const view = views[page];
+  const body = standalone ? region(standalone, view) : view();
+  const reviewing = page === "home" && data.board && !waiting().some(a => !a.sent) && !data.review;
+  const status = ["base","review"].filter(k => k !== standalone && states[k] &&
+    (states[k].failed || states[k].slow) && !(reviewing && k === "review"));
+  update(main, join(status,k => region(k, () => "")) + body);
+  $("header").classList.toggle("sn-progress", Object.values(states).some(s => s.slow && !s.silent));
+  mountCorrections();
+}
+const drafting = () => $("details[open], form.sn-answer, [data-question] textarea:focus") ||
+  [...document.querySelectorAll("[data-question] textarea")].some(f => f.value);
+// Refresh only the settings, scan status or tool checks an action touched.
+function refreshBase(...fields) {
+  if (!data.base) return refresh(["base"]);
+  return fetchPart("base", false, async () => {
+    const base = {...data.base};
+    await Promise.all(fields.map(async field => {
+      base[field] = await api(field, field === "tools" ? {summary:page === "connections" ? 1 : 0} : {});
+    }));
+    return base;
+  });
+}
+function pageRequests() {
+  const jobs = {
+    base: async () => {
+      const [repos,settings,scan,tools,working] = await Promise.all([
+        api("repos"),api("settings"),api("scan"),api("tools",{summary:page === "connections" ? 1 : 0}),
+        ["agents","home"].includes(page) ? [] : api("working"),
+      ]);
+      return {repos,settings,scan,tools,working};
+    },
+    review: async () => {
+      const [added,suggestions,proposals] = await Promise.all([api("lessons/added"), api("lessons",{batch:1}), api("proposals")]);
+      return {added,suggestions,proposals};
+    },
+  };
+  if (["home","agents"].includes(page)) jobs.board = () => api("board");
+  if (["home","lessons","lesson"].includes(page)) jobs.impact = () => api("impact");
+  if (page === "home") jobs.recent = () => api("recent");
+  if (page === "run") jobs.run = () => api("run",{id});
+  if (page === "lesson") jobs.lesson = () => api("lesson",{id});
+  if (page === "lessons") {
+    jobs.lessons = () => api("lessons",{status:"live",all:1});
+    jobs.applied = () => api("proposals",{all:1});
+  }
+  if (page === "branches") {
+    if (id) {
+      jobs.plan = () => api("plan",{repo:id,branch:part || "",detail:1});
+      jobs.records = () => api("records",{repo:id,branch:part || data.plan.branch});
+    } else jobs.branches = () => api("branches");
+  }
+  if (page === "agents" || page === "branches" && !id)
+    jobs.worktrees = () => api("worktrees",{clashes:page === "agents" ? 1 : 0});
+  if (page === "ask") {
+    jobs.threads = () => api("threads");
+    if (id) jobs.thread = () => api("thread",{id});
+  }
+  return jobs;
+}
+function ranked({suggestions,proposals}) {
+  return [...suggestions, ...proposals.waiting].sort((a,b) =>
+    Number(!!b.youSaidThis) - Number(!!a.youSaidThis) ||
+    Number(!!b.edit) - Number(!!a.edit) ||
+    (b.sessions || b.evidence.length) - (a.sessions || a.evidence.length) ||
+    Number(!!b.evidence.length) - Number(!!a.evidence.length) ||
+    (b.wasted_tokens || 0) - (a.wasted_tokens || 0)).slice(0,5);
+}
+function accept(key, value) {
+  data[key] = value;
+  if (key === "base" || key === "review") Object.assign(data, value);
+  if (key === "review") queue = ranked(value);
+  if (key === "thread") thread = value;
+  if (data.board) data.working = data.board.agents.map(a => ({...a,from:a.doing ? "note" : "log",doing:a.delivered ? "Answer received." : a.doing}));
+}
+async function fetchPart(key, silent, read = requests[key]) {
+  const token = epoch, first = data[key] === undefined;
+  const previous = first && previousParts?.get(key);
+  const state = states[key] = { loading:true, silent, previous };
+  const active = () => epoch === token && states[key] === state;
+  const delay = (ms, flag) => setTimeout(() => {
+    if (active() && !silent) { state[flag] = true; render(); }
+  }, ms);
+  const blocks = first && !previous ? delay(150,"blocks") : undefined, slow = delay(1000,"slow");
+  try {
+    if (read !== requests[key]) render();
+    // The server keeps working on a slow report after it says it took too long, so ask once more before giving up.
+    const value = await read().catch(e => /took too long/.test(e.message) && active() ? read() : Promise.reject(e));
+    if (!active()) return;
+    if (page === "review" && key === "review") {
+      if (editing || choices.length) return;
+      await prepare(ranked(value)[0]);
+      if (!active() || editing || choices.length) return;
+    }
+    if (silent && (busy || drafting())) return;
+    if (key === "board" && !first && drafting()) return;
+    accept(key,value);
+    state.arrived = first && state.blocks && !silent;
+    if (key === "plan" && !part) void fetchPart("records", silent).catch(error);
+  } catch {
+    if (active()) state.failed = true;
+  } finally {
+    clearTimeout(blocks);
+    clearTimeout(slow);
+    if (active()) {
+      state.loading = state.slow = false;
+      delete state.previous;
+      render();
+    }
+  }
+}
+function refresh(keys, silent = false) {
+  const pending = keys.filter(k => requests[k]).map(k => fetchPart(k,silent));
+  if (!silent) render();
+  return Promise.all(pending);
+}
+function load() {
+  ++epoch;
+  const before = page, beforeId = id;
   [page, id, part] = location.hash.slice(1).split("/").map(decodeURIComponent);
   if (!Object.hasOwn(views, page)) page = "home";
-  editing = false;
-  choices = [];
-  $("#error").innerHTML = "";
+  const key = JSON.stringify([repo,page,id,part]);
+  const switching = current !== key;
+  current = key;
+  if (switching) {
+    editing = false;
+    choices = [];
+    if (before === page && !beforeId && !id) {
+      previousParts = new Map([...main.querySelectorAll('[data-part][aria-busy="false"]')].map(el => [el.dataset.part, el.innerHTML]));
+    } else {
+      main.replaceChildren();
+      scrollTo(0,0);
+    }
+  }
+  $("#error").textContent = "";
   document.title = cap(page) + " · secondnature";
-  main.innerHTML =
-    '<div class="sn-skel sn-skel--big"></div><div class="sn-skel"></div><div class="sn-skel"></div>';
-  const requests = {
-    repos: api("repos"),
-    settings: api("settings"),
-    scan: api("scan"),
-    tools: api("tools", { summary: page === "connections" ? 1 : 0 }),
-    ...(["agents","home"].includes(page) ? { board: api("board") } : { working: api("working") }),
-    added: api("lessons/added"),
-    suggestions: api("lessons", { batch: 1 }),
-    proposals: api("proposals"),
-  };
-  if (["home", "lessons", "lesson"].includes(page)) requests.impact = api("impact");
-  if (page === "run") requests.run = api("run", {id});
-  if (page === "branches" && id) {
-    requests.plan = api("plan", { repo: id, branch: part || "", detail: 1 });
-    requests.records = requests.plan.then(p => api("records", { repo: id, branch: p.branch }));
-  }
-  if (page === "home") requests.recent = api("recent");
-  if (page === "lessons") {
-    requests.lessons = api("lessons", { status: "live", all: 1 });
-    requests.applied = api("proposals", { all: 1 });
-  }
-  if (page === "lesson") requests.lesson = api("lesson", { id });
-  if (page === "branches" && !id) {
-    requests.branches = api("branches");
-  }
-  if (page === "ask") {
-    requests.threads = api("threads");
-    if (id) requests.thread = api("thread", { id });
-  }
-  const values = await Promise.all(Object.values(requests));
-  if (token !== epoch) return;
-  data = Object.fromEntries(Object.keys(requests).map((k, i) => [k, values[i]]));
-  if (data.board) {
-    data.working = data.board.agents.map(a => ({...a,from:a.doing ? "note" : "log",doing:a.delivered ? "Answer received." : a.doing}));
-  }
+  data = pages.get(key) || { repos:[],scan:{},tools:[],working:[],added:[],suggestions:[] };
+  pages.set(key,data);
+  if (pages.size > 24) pages.delete(pages.keys().next().value);
+  queue = data.review ? ranked(data.review) : [];
   thread = data.thread;
-  queue = [...data.suggestions, ...data.proposals.waiting]
-    .sort(
-      (a, b) =>
-        Number(!!b.youSaidThis) - Number(!!a.youSaidThis) ||
-        Number(!!b.edit) - Number(!!a.edit) ||
-        (b.sessions || b.evidence.length) - (a.sessions || a.evidence.length) ||
-        Number(!!b.evidence.length) - Number(!!a.evidence.length) ||
-        (b.wasted_tokens || 0) - (a.wasted_tokens || 0),
-    )
-    .slice(0, 5);
-  shell();
-  if (page === "review") await drawReview();
-  else main.innerHTML = views[page]();
-  mountCorrections();
-  if (page === "agents" || (page === "branches" && !id)) refreshWorktrees(token).catch(e => {
-    if (token !== epoch) return;
-    $("#reading-worktrees")?.remove();
-    error(e);
-  });
-  if (page === "ask") $("form input").focus({ preventScroll: true });
-  scrollTo(0, 0);
-}
-async function refreshWorktrees(token) {
-  const result = await api("worktrees", { clashes: page === "agents" ? 1 : 0 });
-  if (token !== epoch) return;
-  data.worktrees = result;
-  if (page === "agents") $("#clashes").innerHTML = warnings();
-  else main.innerHTML = branches();
+  requests = pageRequests();
+  states = {};
+  if (requests.records && !part) states.records = {loading:true};
+  const done = refresh(Object.keys(requests).filter(k => k !== "records" || part));
+  previousParts = null;
+  if (page === "ask") $("form input")?.focus({preventScroll:true});
+  return done;
 }
 async function act(k, v, el) {
+  const token = epoch;
+  if (k === "retry-part") {
+    if (page === "review" && v === "review" && queue[0] && !queue[0].ready) return drawReview();
+    return refresh([v]);
+  }
+  if (k === "reload") return refresh(page === "connections" ? ["base"] : Object.keys(requests));
   if (k === "merge-order") {
     const c = data.worktrees.clashes.find(c => c.id === v);
     await post("merge-order",{repo:c.repo,id:v});
     sentOrders.add(v);
-    el.parentElement.textContent = "Sent. The coordinator will merge the " + c.first + "'s change, then the " + c.second + "'s.";
+    el.parentElement.textContent = "Sent. The coordinator agent will merge " + c.first + "'s change, then " + c.second + "'s.";
     return;
   }
   if (["k", "d", "e", "s", "→"].includes(k)) return v ? chooseAdded(k, v) : choose(k);
@@ -1176,7 +1388,7 @@ async function act(k, v, el) {
   }
   if (k === "view") {
     byTask = v === "task";
-    $("#board-body").innerHTML = boardBody(data.board);
+    update($("#board-body"), boardBody(data.board));
     return;
   }
   if (k === "above") {
@@ -1194,21 +1406,26 @@ async function act(k, v, el) {
     const result = await post("answers",{repo:a.repo,branch:a.noteBranch,who:a.who,at:a.at,text:field.value});
     if (!box.isConnected) return;
     a.sent = result.created_at;
-    if (page === "home") return load();
+    if (page === "home") {
+      const agent = data.board.agents.find(x => x.at === a.at && x.who === a.who);
+      if (agent) agent.sent = a.sent;
+      render();
+      return;
+    }
     // Leave drafts for the other waiting agents untouched.
     box.outerHTML = receipt(a);
     return;
   }
   if (k === "edit" || k === "when" || k === "cancel") {
     editing = k === "edit" ? "text" : k === "when" ? "when" : false;
-    main.innerHTML = views[page]();
-    $("#words")?.focus();
+    render();
+    ($("#words") || $("#route") || $('[data-action="edit"]'))?.focus({preventScroll:true});
     return;
   }
   if (k === "save") {
     const text = $("#words")?.value.trim();
     if ($("#words") && !text) {
-      $("#words").focus();
+      $("#words").focus({preventScroll:true});
       return;
     }
     if (page === "review") {
@@ -1227,7 +1444,7 @@ async function act(k, v, el) {
       }
       queue[0].after = text;
       editing = false;
-      main.innerHTML = review();
+      render();
       return;
     }
     const how = $("#route")?.value || route(data.lesson),
@@ -1236,13 +1453,34 @@ async function act(k, v, el) {
       $("#keywords").focus();
       return;
     }
-    await post("decide", { action: "save", id, text, route: how, keywords, budget: true });
+    const saved = await post("decide", { action: "save", id, text, route: how, keywords, budget: true });
+    if (token !== epoch) return;
+    Object.assign(data.lesson, saved);
   }
-  if (k === "toggle") await post("decide", { id, budget: true, action: data.lesson.off ? "on" : "off" });
-  if (k === "unapply" && confirm("Put the file back the way it was?"))
+  if (k === "toggle") {
+    const saved = await post("decide", { id, budget: true, action: data.lesson.off ? "on" : "off" });
+    if (token !== epoch) return;
+    Object.assign(data.lesson, saved);
+  }
+  if (k === "save" || k === "toggle") {
+    if (token !== epoch) return;
+    editing = false;
+    // A verdict for the previous wording must not look like a verdict for this edit.
+    if (data.impact) data.impact = { ...data.impact, outdated:true };
+    void refresh(["impact"]).catch(error);
+    await refresh(["lesson"]);
+    if (token === epoch && document.activeElement === document.body)
+      $('[data-action="' + (k === "save" ? "edit" : "toggle") + '"]')?.focus({preventScroll:true});
+    return;
+  }
+  if (k === "unapply") {
+    if (!confirm("Put the file back the way it was?")) return;
     await post("proposals", { action: "undo", id: v });
-  if (k === "delete" && confirm("Delete this question and its answers?")) {
+  }
+  if (k === "delete") {
+    if (!confirm("Delete this question and its answers?")) return;
     await post("thread-delete", { id: v });
+    if (token !== epoch) return;
     if (id === v) {
       location.hash = "ask";
       return;
@@ -1257,17 +1495,15 @@ async function act(k, v, el) {
   if (k === "model-save") await post("settings", { apiModel: $("#api-model").value });
   if (k === "key-set") {
     const input = $("#api-key"), key = input.value;
-    input.value = "";
     await post("key", { provider: data.settings.apiProvider, key });
+    if (input.value === key) input.value = "";
   }
   if (k === "key-remove") await post("key-remove", { provider: data.settings.apiProvider });
   if (k === "key-test") {
-    $("#key-result").textContent = "Checking the key…";
-    const result = await post("key-test");
-    await load();
     const shown = $("#key-result");
-    // The page redraws after the test, so bring the result back into view.
-    if (shown) { shown.textContent = result.words; shown.scrollIntoView({ block: "center" }); }
+    shown.textContent = "";
+    try { shown.textContent = (await post("key-test")).words; }
+    catch (e) { shown.textContent = "Couldn't test the key. Try again."; throw e; }
     return;
   }
   if (k === "retry") await post("ai-retry");
@@ -1287,30 +1523,68 @@ async function act(k, v, el) {
     )
       return;
     await post("ignore", { repo: v, on });
-    if (repo === v) sessionStorage.repo = repo = "";
+    if (token === epoch && repo === v) sessionStorage.repo = repo = "";
   }
-  await load();
+  if (token !== epoch) return;
+  if (k === "key-set" || k === "key-remove") $("#key-result").textContent = "";
+  if (k === "ignore") { pages.clear(); current = JSON.stringify([repo,page,id,part]); pages.set(current, data); }
+  if (k === "delete") return refresh(["threads"]);
+  if (k === "unapply") return refresh(["applied","impact"]);
+  if (k === "ignore") return refresh(["base","review"]);
+  if (k === "scan" || k === "retry") return refreshBase("scan");
+  if (k === "rules" || k === "codex") return refreshBase("tools");
+  return refreshBase("settings");
 }
-async function perform(fn) {
+const verbs = {
+  k:"Keeping…", d:"Removing…", s:"Keeping…", "→":"Skipping…", undo:"Undoing…", unapply:"Undoing…",
+  "key-test":"Testing…", "key-remove":"Removing…", "merge-order":"Sending…", "send-answer":"Sending…",
+  delete:"Deleting…", scan:"Reading…", retry:"Retrying…", reload:"Checking…", "retry-part":"Retrying…",
+  "move-up":"Moving…", "move-down":"Moving…", copy:"Copying…", codex:"Connecting…",
+};
+async function perform(fn, el, label) {
   if (busy) return;
+  const token = epoch, focused = el && el === document.activeElement;
   busy = true;
-  try {
-    await fn();
-  } catch (e) {
-    error(e);
-  } finally {
+  $("#error").textContent = "";
+  if (el) { el.disabled = true; el.setAttribute("aria-busy","true"); }
+  const timer = setTimeout(() => {
+    if (!el?.isConnected || epoch !== token) return;
+    const k = el.dataset.action;
+    el.dataset.working = label || (k === "k" && queue[0]?.target ? "Merging…" : verbs[k]) || "Saving…";
+    el.classList.add("sn-working");
+  },150);
+  try { await fn(); }
+  catch (e) { if (epoch === token) error(e); }
+  finally {
+    clearTimeout(timer);
+    if (el) {
+      el.disabled = false;
+      el.removeAttribute("aria-busy");
+      el.classList.remove("sn-working");
+      delete el.dataset.working;
+      if (focused && el.isConnected && document.activeElement === document.body) el.focus({preventScroll:true});
+    }
     busy = false;
   }
 }
 document.onclick = (e) => {
   const el = e.target.closest("[data-action]");
-  if (el) perform(() => act(el.dataset.action, el.dataset.value, el));
+  if (el?.dataset.action === "retry-part") void act("retry-part",el.dataset.value,el).catch(error);
+  else if (el) perform(() => act(el.dataset.action, el.dataset.value, el), el);
   for (const d of document.querySelectorAll(".sn-word[open]")) if (!d.contains(e.target)) d.open = false;
 };
 document.onchange = (e) => {
   const k = e.target.dataset.control,
     v = e.target.value;
-  if (k === "apiProvider") return perform(async () => { await post("settings", { apiProvider: v }); await load(); });
+  if (k === "apiProvider" || k === "dial") return perform(async () => {
+    const token = epoch;
+    if (k === "apiProvider") {
+      await post("settings",{apiProvider:v});
+      if (token !== epoch) return;
+      $("#key-result").textContent = $("#api-model").value = $("#api-key").value = "";
+    } else await post("dial",{repo,dial:v});
+    if (token === epoch) await refreshBase("settings","scan");
+  },e.target);
   if (k === "theme") {
     localStorage.theme = theme = v;
     paint();
@@ -1321,11 +1595,10 @@ document.onchange = (e) => {
     if (location.hash === "#" + next) load().catch(error);
     else location.hash = next;
   }
-  if (k === "dial") perform(() => post("dial", { repo, dial: v }).then(load));
 };
 document.onsubmit = (e) => {
   e.preventDefault();
-  perform(askNow);
+  perform(askNow,e.submitter,"Asking…");
 };
 document.onkeydown = (e) => {
   const key = e.key.toLowerCase();
@@ -1349,36 +1622,15 @@ document.onkeydown = (e) => {
     e.preventDefault();
     const added = e.target.closest("[data-added]")?.dataset.added || (!queue.length && data.added?.[0]?.id);
     const k = key === "arrowright" ? "→" : key;
-    perform(() => added ? chooseAdded(k, added) : choose(k));
+    perform(() => added ? chooseAdded(k, added) : choose(k), main.querySelector('[data-action="' + k + '"]'));
   }
 };
 onhashchange = () => load().catch(error);
 load().catch(error);
-setInterval(async () => {
-  if (
-    document.hidden ||
-    busy ||
-    !data.settings ||
-    !["home", "agents", "connections", "run"].includes(page) ||
-    $("details[open], form.sn-answer, [data-question] textarea:focus") || [...document.querySelectorAll("[data-question] textarea")].some(f => f.value)
-  )
-    return;
-  const token = epoch;
-  try {
-    if (page === "run") {
-      if (data.run?.going) {
-        const updated = await api("run",{id});
-        if (token !== epoch || busy || $("details[open], form.sn-answer")) return;
-        data.run = updated;
-        main.innerHTML = run();
-        mountCorrections();
-      }
-      return;
-    }
-    if (page === "agents") await refreshWorktrees(token);
-    const [working, scan, added] = await Promise.all([api(data.board ? "board" : "working"), api("scan"), api("lessons/added")]);
-    if (token === epoch && JSON.stringify([working, scan, added]) !== JSON.stringify([data.board || data.working, data.scan, data.added]))
-      await load();
-  } catch {}
+setInterval(() => {
+  if (document.hidden || busy || drafting() || !data.base) return;
+  if (page === "run" && !data.run?.going) return;
+  if (!["home","agents","connections","run"].includes(page)) return;
+  void refresh(Object.keys(requests).filter(k => !states[k]?.loading && !states[k]?.failed), true).catch(error);
 }, 30000);
 </script></body></html>

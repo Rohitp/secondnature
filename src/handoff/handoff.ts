@@ -98,7 +98,7 @@ export const handoffText = (h: Handoff, staleDays = 7, now = Date.now()) => {
   const old = now - Date.parse(h.created_at) > staleDays * 86_400_000;
   // When muninn can't write notes, a newer session may have left none: say so, so the agent doesn't take this one as current.
   const out = aiOut();
-  const paused = out ? `muninn's AI steps are paused (${out.kind === "auth" ? out.provider === "api" ? "the key was refused" : "its login has expired" : out.kind === "rate" ? "rate-limited" : "out of usage"}), so later sessions may have no note and this one may be behind. Tell the engineer if they rely on it. ${writersWords()}\n` : "";
+  const paused = out ? `The LLM that writes notes is paused (${out.kind === "auth" ? out.provider === "api" ? "the key was refused" : "its login has expired" : out.kind === "rate" ? "rate-limited" : "out of usage"}), so later sessions may have no note and this one may be behind. Tell the engineer if they rely on it. ${writersWords()}\n` : "";
   return `${paused}Where the last session on branch ${h.branch} left off (${TOOL_NAMES[h.tool] ?? h.tool}, ${age(h.created_at, now)}). Written by muninn from that session's log. Check it against the code before relying on it${old ? `. It's ${age(h.created_at, now)} old, so run git log to see what changed since, and treat its next steps as possibly out of date` : ""}:\n${h.text}`;
 };
 

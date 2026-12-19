@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import type { Client } from "@libsql/client";
 import { basename } from "node:path";
 import { ACTIVE_MS, liveAgents, recentNotes, rootsOf, taskLine, type PlanNote } from "../plan/live.js";
@@ -20,8 +21,8 @@ const internal = new RegExp(String.raw`\b(?:local-agent-mode-[\w-]+|mcp__[\w-]+|
 export const plain = (s: string) => redact(stripPrivate(s)).replace(internal, "muninn");
 export const roleName = (s?: string | null) => !s || s === "main" || plain(s) === "muninn" ? "agent" : plain(s);
 
-export function askSentence(q: Pick<QueryRow,"query"|"surface"|"results"|"branch">, role?: string) {
-  const subject = role ? "The " + roleName(role) : "An agent";
+export function askSentence(q: Pick<QueryRow,"query"|"surface"|"results"|"branch">, role?: string, tool?: string) {
+  const subject = agentName(roleName(role), tool).replace(/^./, c => c.toUpperCase());
   const verb = Object.hasOwn(verbs, q.surface) ? verbs[q.surface] : "asked muninn for help";
   if (q.surface === "where_left_off" && q.branch)
     return `${subject} read where the last session on ${plain(q.branch)} left off.`;
@@ -32,14 +33,14 @@ export function askSentence(q: Pick<QueryRow,"query"|"surface"|"results"|"branch
 
 export async function questions(db: Client, repo: string | null, roles: Map<string,string>, start: string, end?: string) {
   const { rows } = await db.execute({
-    sql: `SELECT session,ts,surface,query,results,branch FROM agent_queries WHERE tool!='terminal'
+    sql: `SELECT session,tool,ts,surface,query,results,branch FROM agent_queries WHERE tool!='terminal'
           AND ts>=? AND (? IS NULL OR repo=? OR (repo IS NULL AND session IN (SELECT value FROM json_each(?))))
           ${end ? "AND ts<=? AND session IN (SELECT value FROM json_each(?))" : ""}
           ORDER BY ts ${end ? "ASC" : "DESC"}`,
     args: [start, repo, repo, JSON.stringify([...roles.keys()]), ...(end ? [end, JSON.stringify([...roles.keys()])] : [])],
   });
   return rows
-    .map(r => ({ at: r.ts, text: askSentence(r as unknown as QueryRow, roles.get(String(r.session))) }));
+    .map(r => ({ at: r.ts, text: askSentence(r as unknown as QueryRow, roles.get(String(r.session)), String(r.tool)) }));
 }
 
 type Agent = ReturnType<typeof card>;
@@ -114,13 +115,13 @@ export async function board(db: Client, repo: string | null) {
     const agent = agents.find(a => a.repo === t.repo_id && (a.session ? a.session === t.holder_session : a.who === t.holder && a.noteBranch === t.branch));
     if (agent && t.status === "claimed") agent.task ||= plain(String(t.title));
     return { title: plain(String(t.title)), repo: t.repo_id, branch: plain(t.branch), status: t.status, claimed: t.claimed_at,
-      holder: t.holder && roleName(String(t.holder)), worktree: agent?.worktree || (t.worktree && plain(t.worktree)),
+      holder: t.holder && agentName(roleName(String(t.holder)), agent?.tool), worktree: agent?.worktree || (t.worktree && plain(t.worktree)),
       question: agent?.question, waiting: t.status === "claimed" && agent?.state === "waiting",
       notes: t.notes.map(n => ({ who: roleName(n.who), text: plain(n.text), at: n.at })) };
   });
   const last = runs.filter(r => !agents.some(a => a.run === r.id && a.state !== "done")).map(r => ({
     id: r.id, repo: r.repo_id, start: r.started_at, end: r.ended_at, branch: plain(r.sessions[0]?.branch || ""),
-    roles: [...new Set(r.sessions.map(s => roleName(s.role)))],
+    roles: [...new Set(r.sessions.map(s => agentName(roleName(s.role), s.tool)))],
   }));
   const hasRuns = !!runs.length || !!(await db.execute({sql:"SELECT 1 FROM runs WHERE ? IS NULL OR repo_id=? LIMIT 1",args:[repo,repo]})).rows.length;
   return { waiting, agents, tasks: work, last, hasRuns,

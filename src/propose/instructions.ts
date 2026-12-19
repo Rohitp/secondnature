@@ -85,7 +85,7 @@ export async function proposeInstructions(db: Client, repo: string, runner: Runn
   const prompt = instructionPrompt(files, ev);
   const reply = runner.runAsync ? await runner.runAsync(prompt) : runner.run(prompt);
   const start = reply.indexOf("["), end = reply.lastIndexOf("]");
-  if (start < 0 || end < 0) throw new Error("Your Claude didn't return a list of edits.");
+  if (start < 0 || end < 0) throw new Error("The LLM didn't return a list of edits.");
   const edits = Edits.parse(JSON.parse(reply.slice(start, end + 1))).slice(0, MAX_EDITS);
   let proposed = 0;
   for (const e of edits) {

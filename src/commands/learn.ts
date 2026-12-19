@@ -67,12 +67,12 @@ export async function mergeWaitingCommand(opts: { allRepos?: boolean; dryRun?: b
   const here = opts.allRepos ? null : repoIdentity(process.cwd());
   if (!opts.allRepos && !here) { console.error("This folder isn't in a git repo. Run it in one, or add --all-repos."); process.exitCode = 1; return; }
   const writer = pickWriter();
-  if (!writer) { console.error(writersWords() ?? "Choose an AI writer in Settings before merging."); process.exitCode = 1; return; }
+  if (!writer) { console.error(writersWords() ?? "Choose an LLM in Settings before merging."); process.exitCode = 1; return; }
   if (!modelCached()) { console.error('The local search model isn\'t downloaded yet. Run "muninn learn" once first.'); process.exitCode = 1; return; }
   const db = await openDb(); const embed = await loadEmbedder();
   const { mergeWaiting, mergeReportLines } = await import("../learn/merge-waiting.js");
   const repos = here ? [here] : (await db.execute("SELECT DISTINCT repo_id FROM lessons WHERE status='proposed' AND repo_id IS NOT NULL ORDER BY repo_id")).rows.map((r) => String(r.repo_id));
-  console.log(`${opts.dryRun ? "Checking (nothing changes)" : "Merging"} waiting suggestions with ${writerName(writer.name)}…`);
+  console.log(`${opts.dryRun ? "Checking (nothing changes)" : "Merging"} waiting suggestions with the LLM via ${writerName(writer.name)}…`);
   let merged = 0, checked = 0;
   for (const repo of repos) {
     const r = await mergeWaiting(db, repo, writer, embed, { dryRun: opts.dryRun });
@@ -97,7 +97,7 @@ async function learnInner(opts: { allRepos?: boolean; auto?: boolean; noReview?:
   if (!count) { if (!opts.auto) console.log("Nothing to learn from yet. Work with Claude Code, Codex, Cursor or Antigravity as usual: muninn reads each session on its own soon after it ends, and suggestions appear in muninn ui."); return 0; }
 
   const writer = pickWriter();
-  if (!opts.auto) console.log(writersWords() ?? (writer ? `Redacted excerpts will go to ${writerName(writer.name)} to write lessons.` : "No AI writer is available, so only repeated instructions can become lessons."));
+  if (!opts.auto) console.log(writersWords() ?? (writer ? `Redacted excerpts will go to the LLM via ${writerName(writer.name)} to write lessons.` : "No LLM is available, so only repeated instructions can become lessons."));
 
   if (!modelCached()) {
     if (opts.auto) return 0;

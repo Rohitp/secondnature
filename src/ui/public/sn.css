@@ -379,3 +379,29 @@ details.sn-word>span{position:static;width:auto}
 .sn-scroll .sn-table:has(th:nth-child(5)){min-width:820px}
 .sn-table--fixed{table-layout:fixed;min-width:760px}
 .sn-scroll .sn-table--fixed:has(th:nth-child(5)){min-width:820px}
+
+/* A quiet placeholder, then a moving stretch on the rule. */
+.sn-part,.sn-top,.sn-working{position:relative}
+.sn-part:empty{display:none}
+.sn-wait{padding-top:8px;min-height:var(--reserve,100px)}
+.sn-wait .sn-skel{height:var(--row,24px);margin:12px 0}
+.sn-wait .sn-skel:last-child{width:68%}
+.sn-loading{display:flex;gap:12px;align-items:center;min-height:36px}
+.sn-hare{color:var(--ink);flex:none;max-width:100%}
+.sn-hare path+path{visibility:hidden}
+.sn-hare.running path+path{visibility:visible;stroke:var(--changed);stroke-dasharray:110 1500;animation:sn-dash 3.5s linear infinite}
+@keyframes sn-dash{to{stroke-dashoffset:-1610}}
+.sn-progress::after,.sn-working::after{content:"";position:absolute;left:0;right:0;top:0;height:2px;pointer-events:none;background:linear-gradient(var(--changed),var(--changed)) -43% 0/30% 100% no-repeat;animation:sn-slide var(--dur-loop) linear infinite}
+.sn-top.sn-progress::after{top:auto;bottom:-2px}
+.sn-working::after{top:auto;bottom:0;height:4px}
+@keyframes sn-slide{to{background-position:143% 0}}
+.sn-arrive{animation:sn-arrive var(--dur-base) var(--ease-out)}
+@keyframes sn-arrive{from{opacity:0}}
+@media(prefers-reduced-motion:reduce){
+  .sn-progress::after,.sn-working::after{animation:none;background:var(--changed)}
+  .sn-hare.running path+path{visibility:hidden;animation:none}
+  .sn-arrive{animation:none}
+}
+.sn-root button.sn-working:disabled{font-size:0;cursor:wait}
+button.sn-working>*{display:none}
+button.sn-working::before{content:attr(data-working);font:600 15px var(--font-body)}

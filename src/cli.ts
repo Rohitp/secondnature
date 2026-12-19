@@ -232,7 +232,7 @@ async function main() {
       if (args[0] !== "check") { console.error("Usage: muninn links check"); process.exitCode = 1; return; }
       const [{ openDb }, { scanLogs }, { buildLinks }, { confirmLinks }, { pickRunner, saveUsage }] = await Promise.all([import("./store/db.js"), import("./logs/discover.js"), import("./links/links.js"), import("./links/confirm.js"), import("./learn/writer.js")]);
       const db = await openDb(); const runner = pickRunner("background");
-      if (!runner) { console.error("Choose an AI writer in Settings in muninn ui."); process.exitCode = 1; return; }
+      if (!runner) { console.error("Choose an LLM in Settings in muninn ui."); process.exitCode = 1; return; }
       await buildLinks(db, scanLogs().sessions);
       const total = { motivates: 0, supersedes: 0, outside: 0 };
       for (let i = 0; i < 40; i++) { const c = await confirmLinks(db, runner); total.motivates += c.motivates; total.supersedes += c.supersedes; total.outside += c.outside; if (!c.motivates && !c.supersedes && !c.outside) break; }

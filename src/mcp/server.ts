@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import type { Client } from "@libsql/client";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -408,17 +409,17 @@ export async function runsText(db: Client, repo: string | null, o: { limit: numb
     // Sessions whose every step re-reads a huge context: a small follow-up sent there costs that much per step.
     const { HEAVY_CONTEXT } = await import("../learn/spend.js");
     for (const x of r.sessions.filter((x) => !x.parent_session && (x.steps ?? 0) >= 20 && (x.tokens_in + x.cache_read) / (x.steps ?? 1) >= HEAVY_CONTEXT))
-      out.push(`- ${x.title ?? x.role} carries about ${k(Math.round((x.tokens_in + x.cache_read) / x.steps!))} of context per step over ${x.steps} steps: give it no small follow-ups; a fresh agent with its hand-over note costs far less.`);
+      out.push(`- ${agentName(x.role, x.tool)} carries about ${k(Math.round((x.tokens_in + x.cache_read) / x.steps!))} of context per step over ${x.steps} steps: give it no small follow-ups; a fresh agent with its hand-over note costs far less.`);
     out.push(`Between roles: ${n.approvals} approval(s), ${n.sentBack} sent back, ${n.rework} fix(es) after approval${n.stalls.length ? `, ${n.stalls.length} gap(s) of ${n.stalls.map((g) => `${g.minutes} min`).join(", ")} with no agent working` : ""}.`);
-    for (const h of r.handoffs.filter((h) => h.kind === "review_rejected" || h.kind === "rework").slice(0, 6)) out.push(`  ${h.at.slice(11, 16)} ${h.kind === "rework" ? `${h.from_role} fixed later` : `${h.from_role} sent back to ${h.to_role}`}: ${h.note ?? h.evidence ?? ""}`);
+    for (const h of r.handoffs.filter((h) => h.kind === "review_rejected" || h.kind === "rework").slice(0, 6)) out.push(`  ${h.at.slice(11, 16)} ${h.kind === "rework" ? `${agentName(h.from_role)} fixed later` : `${agentName(h.from_role)} sent back to ${agentName(h.to_role)}`}: ${h.note ?? h.evidence ?? ""}`);
     for (const w of r.workflows ?? []) out.push(`Workflow ${w.name} (${w.status}): ${w.agents} agents, phases ${w.phases.join(" → ")}${w.logs.length ? `; ${w.logs.slice(-3).join("; ")}` : ""}${w.blocking_left ? `. Finished with ${w.blocking_left} blocking issue(s) still open.` : ""}`);
     const f = saved[r.id];
     if (f?.items.length) { out.push("Findings:"); for (const i of f.items) out.push(`  - ${i.role ? `[${i.role}] ` : ""}${i.text}`); }
     out.push("");
   }
-  const effects = await roleEffects(db, repo);
+  const effects = await roleEffects(db, repo, "agent");
   for (const e of effects) found.push({ kind: "lesson", id: e.id });
-  if (effects.length) { out.push("LESSONS FOR ONE ROLE, AND WHETHER THEY WORKED:"); for (const e of effects) out.push(`- for the ${e.role}${repo ? "" : ` (${short(e.repo)})`}: ${e.text.slice(0, 160)}\n  ${e.summary}`); }
+  if (effects.length) { out.push("LESSONS FOR ONE ROLE, AND WHETHER THEY WORKED:"); for (const e of effects) out.push(`- for ${agentName(e.role)}${repo ? "" : ` (${short(e.repo)})`}: ${e.text.slice(0, 160)}\n  ${e.summary}`); }
   if (!runs.length && !effects.length) return `No workflow runs${repo ? ` in ${short(repo)}` : ""} yet${o.all ? "" : " with more than one role (subagents, or agents in different worktrees). Set include_single for plain sessions"}. muninn builds runs when it scans.`;
   return out.join("\n").trim();
 }
@@ -432,7 +433,7 @@ export async function lessonsText(db: Client, repo: string | null, waitingOnly: 
   for (const r of rows) found.push({ kind: r.kind === "note" ? "note" : "lesson", id: String(r.id) });
   if (!rows.length && !(await (await import("../store/lessons.js")).waitingEdits(db, repo)).length) return waitingOnly ? "No suggestions are waiting." : `No lessons${repo ? ` for ${short(repo)}` : ""} yet.`;
   const verdict = new Map((await reportData(db, repo)).lessons.map((l) => [l.id, l.verdict]));
-  for (const e of await roleEffects(db, repo)) verdict.set(e.id, e.summary);
+  for (const e of await roleEffects(db, repo, "agent")) verdict.set(e.id, e.summary);
   // A waiting suggestion close to an older lesson: name it, so the engineer can add one to the other instead of keeping both.
   const close = new Map<string, string>();
   const { similar } = await import("../commands/review.js");
@@ -444,7 +445,7 @@ export async function lessonsText(db: Client, repo: string | null, waitingOnly: 
   const line = (r: Record<string, unknown>) => {
     const when = r.status === "proposed" ? "waiting for review" : r.always_on ? "told every session" : r.kw ? `told when "${r.kw}" comes up` : "only when searched";
     const where = r.scope === "global" ? "every repo" : repo ? null : short(String(r.repo_id));
-    return `- [${String(r.id).slice(0, 8)}] ${String(r.text).slice(0, 400)}\n  (${[when, r.added_by === "agent" && !r.checked_at && r.status === "live" ? "added by an agent, not checked yet" : null, r.role ? `for the ${r.role} only` : null, where].filter(Boolean).join(", ")})${r.why ? `\n  Why: ${r.why}` : ""}${verdict.get(String(r.id)) ? `\n  How it's doing: ${verdict.get(String(r.id))}` : ""}${close.get(String(r.id)) ? `\n  ${close.get(String(r.id))}` : ""}`;
+    return `- [${String(r.id).slice(0, 8)}] ${String(r.text).slice(0, 400)}\n  (${[when, r.added_by === "agent" && !r.checked_at && r.status === "live" ? "added by an agent, not checked yet" : null, r.role ? `for ${agentName(String(r.role))} only` : null, where].filter(Boolean).join(", ")})${r.why ? `\n  Why: ${r.why}` : ""}${verdict.get(String(r.id)) ? `\n  How it's doing: ${verdict.get(String(r.id))}` : ""}${close.get(String(r.id)) ? `\n  ${close.get(String(r.id))}` : ""}`;
   };
   const kept = rows.filter((r) => r.status === "live"), waiting = rows.filter((r) => r.status === "proposed");
   // New wording suggested for kept lessons, from later sessions: reviewed by the edit's id.

@@ -224,12 +224,12 @@ describe("autonomous work, lessons and handoffs, from a chat", () => {
     const runs = await callTool(db, "get_runs", { repo: "shop" }, embed);
     expect(runs).toContain("roles: main, builder, reviewer · the engineer typed 2 message(s)");
     expect(runs).toContain("1 approval(s), 0 sent back, 1 fix(es) after approval");
-    expect(runs).toContain("builder fixed later: fix: null guard (M1 #3 follow-up)");
-    expect(runs).toContain("for the reviewer: Before approving, test null inputs");
+    expect(runs).toContain("the builder agent fixed later: fix: null guard (M1 #3 follow-up)");
+    expect(runs).toContain("for the review agent: Before approving, test null inputs");
     const lessons = await callTool(db, "list_lessons", { repo: "shop" }, embed);
-    expect(lessons).toContain("(only when searched, for the reviewer only)");
+    expect(lessons).toContain("(only when searched, for the review agent only)");
     expect(lessons).toContain("Why: Fixes were needed after approval.");
-    expect(lessons).toContain("How it's doing: No runs with the reviewer since you kept it");
+    expect(lessons).toContain("How it's doing: No runs with the review agent since the engineer kept it");
   });
   it("says where the last session on a branch left off", async () => {
     const db = await openDb();

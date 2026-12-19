@@ -68,7 +68,7 @@ export async function mergeWaiting(db: Client, repo: string, writer: Writer, emb
 export function mergeReportLines(r: MergeReport, dryRun: boolean): string[] {
   const clip = (s: string, n = 90) => { const t = s.replace(/\s+/g, " "); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
   const HOW = { covered: "already said by", reworded: "added to (new wording below)", edit: "suggested as an edit to kept lesson", blocked: "same as a lesson you turned down:" };
-  const out = [`${r.repo}: ${r.checked} waiting, ${dryRun ? "would merge" : "merged"} ${r.merged.length}; ${r.stays} stay as they are${r.noise ? `, ${r.noise} your Claude calls noise (left for you to decide)` : ""}.`];
+  const out = [`${r.repo}: ${r.checked} waiting, ${dryRun ? "would merge" : "merged"} ${r.merged.length}; ${r.stays} stay as they are${r.noise ? `, ${r.noise} the LLM calls noise (left for you to decide)` : ""}.`];
   for (const m of r.merged) {
     out.push(`  ${m.id.slice(0, 8)} "${clip(m.text)}"`, `    ${HOW[m.how]} ${m.into.slice(0, 8)} (${m.intoStatus === "live" ? "kept" : m.intoStatus === "proposed" ? "waiting" : "turned down"}) "${clip(m.intoText)}"`);
     if (m.newText) out.push(`    new wording: "${clip(m.newText, 240)}"`);

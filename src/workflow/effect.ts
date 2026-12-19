@@ -1,3 +1,4 @@
+import { agentName } from "../actor.js";
 import type { Client } from "@libsql/client";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -51,7 +52,7 @@ async function inRulesFile(db: Client, repo: string, role: string, text: string)
   return false;
 }
 
-export async function roleEffects(db: Client, repo: string | null): Promise<RoleEffect[]> {
+export async function roleEffects(db: Client, repo: string | null, reader: "agent" | "person" = "person"): Promise<RoleEffect[]> {
   const lessons = (await db.execute({ sql: `SELECT id, text, role, repo_id, coalesce(reviewed_at, created_at) kept FROM lessons WHERE status='live' AND off=0 AND role IS NOT NULL AND repo_id IS NOT NULL ${repo ? "AND repo_id=?" : ""} ORDER BY kept DESC`, args: repo ? [repo] : [] })).rows;
   const out: RoleEffect[] = [];
   const runsByRepo = new Map<string, Run[]>();
@@ -64,11 +65,11 @@ export async function roleEffects(db: Client, repo: string | null): Promise<Role
     const subagent = Number((await db.execute({ sql: "SELECT count(DISTINCT session) n FROM deliveries WHERE lesson_id=? AND outcome='sent' AND ts>=?", args: [id, kept] })).rows[0]?.n ?? 0);
     const rulesFile = await inRulesFile(db, r, role, text);
     const unit = isGate(role) ? "approval" : "run";
-    const measureText = isGate(role) ? `fixes still needed after the ${role} approved, per approval` : `fixes the ${role} made later or work sent back to it, per run`;
+    const measureText = isGate(role) ? `fixes still needed after ${agentName(role)} approved, per approval` : `fixes ${agentName(role)} made later or work sent back to it, per run`;
     let verdict: RoleEffect["verdict"]; let summary: string;
     const was = `${fmt(before.rate)} per ${unit} in ${before.runs} run(s) before`;
-    if (!after.runs) { verdict = "no_runs_yet"; summary = `No runs with the ${role} since you kept it, so nothing to compare yet. Before: ${was.replace(/ before$/, "")}.`; }
-    else if (!subagent && !rulesFile) { verdict = "not_told"; summary = `The ${role} hasn't been told: no ${role} subagent got it from muninn's hook, and it isn't in the ${role} worktree's rules file. Turn on rules for this repo, or check the worktree is named "${role}".`; }
+    if (!after.runs) { verdict = "no_runs_yet"; summary = `No runs with ${agentName(role)} since ${reader === "agent" ? "the engineer" : "you"} kept it, so nothing to compare yet. Before: ${was.replace(/ before$/, "")}.`; }
+    else if (!subagent && !rulesFile) { verdict = "not_told"; summary = `${agentName(role).replace(/^./, c => c.toUpperCase())} hasn't been told: no ${role} subagent got it from muninn's hook, and it isn't in the ${role} worktree's rules file. Turn on rules for this repo, or check the worktree is named "${role}".`; }
     else if (before.rate !== null && after.rate !== null && after.rate < before.rate) {
       verdict = after.runs < 2 ? "too_early" : "working";
       summary = `${verdict === "working" ? "Working" : "Looks better, but only 1 run so far"}: ${measureText} went from ${was} to ${fmt(after.rate)} in ${after.runs} run(s) since.`;

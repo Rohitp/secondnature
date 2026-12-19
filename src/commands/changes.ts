@@ -34,7 +34,7 @@ export async function changes(args: string[]) {
   if (sub === "check") {
     if (!repo) throw new Error("Run this inside a git repo.");
     const runner = pickRunner("judge");
-    if (!runner) throw new Error("Choose an AI writer in Settings in muninn ui.");
+    if (!runner) throw new Error("Choose an LLM in Settings in muninn ui.");
     console.log("Reviewing this repo's CLAUDE.md, AGENTS.md and skills against your sessions…");
     const r = await proposeInstructions(db, repo, runner);
     await saveUsage(db, runner, "instruction review");

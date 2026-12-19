@@ -35,7 +35,7 @@ describe("whether a role's lesson worked", () => {
     const [a, b] = (await roleEffects(db, repo)).sort((x, y) => x.role.localeCompare(y.role));
     expect(a).toMatchObject({ role: "builder", verdict: "working", before: { runs: 2, problems: 5, rate: 2.5 }, after: { runs: 2, problems: 1, rate: 0.5 }, told: { rulesFile: true } });
     expect(b).toMatchObject({ role: "reviewer", verdict: "working", before: { runs: 2, problems: 5, per: 3 }, after: { runs: 2, problems: 1, per: 4, rate: 0.25 } });
-    expect(a!.summary).toBe("Working: fixes the builder made later or work sent back to it, per run went from 2.50 per run in 2 run(s) before to 0.50 in 2 run(s) since.");
+    expect(a!.summary).toBe("Working: fixes the builder agent made later or work sent back to it, per run went from 2.50 per run in 2 run(s) before to 0.50 in 2 run(s) since.");
   });
   it("says when there's nothing to compare yet", async () => {
     const db = await openDb();

@@ -61,7 +61,7 @@ export async function reportData(db: Client, repo: string | null, sessions?: Ses
     } else {
       const missing = afterTools.filter((t) => !toolsWithDelivery.has(t) && !(t === "cursor" && l.repo_id && cursorOn.includes(String(l.repo_id))));
       verdict = `Seen again in ${after === 1 ? "a session" : `${after} sessions`} since you kept it (${afterTools.map((t) => TOOL[t] ?? t).join(", ")}).`;
-      if (missing.length) verdict += ` ${missing.map((t) => TOOL[t] ?? t).join(" and ")} wasn't getting lessons.`;
+      if (missing.length) verdict += ` Agents in ${missing.map((t) => TOOL[t] ?? t).join(" and ")} weren't getting lessons.`;
       else if (route === "search only") verdict += " It isn't sent automatically. Consider always-on or a keyword.";
       else if (!sent) verdict += l.always_on ? " It goes out at the start of each session, and none has started since you kept it." : " It was never sent: check its keyword.";
       else verdict += " It was sent, so the wording may need to be clearer.";
@@ -127,7 +127,7 @@ export async function report(args: string[]) {
   console.log(`\nHandoffs: ${r.handoffs.written}, ${r.handoffs.delivered} delivered.`);
   console.log(`\nLast ${r.days} days, all repos:`);
   console.log(`  Added to agents' context: about ${r.delivered.tokens.toLocaleString()} tokens across ${r.delivered.sessions} session(s).`);
-  if (!r.spend.length) console.log("  muninn's own AI calls: none recorded yet.");
+  if (!r.spend.length) console.log("  muninn's own LLM calls: none recorded yet.");
   for (const x of r.spend) console.log(`  ${x.what}: ${x.calls} call(s), ${x.tokens.toLocaleString()} tokens${x.costUsd != null ? `, about $${x.costUsd.toFixed(2)} at list price` : ""}`);
   console.log(`  Kept lessons whose problem came back after keeping: ${r.lessons.filter((l) => l.after > 0).length} of ${r.lessons.length}.`);
   console.log(`"Seen again" is updated when muninn learn runs. Last run: ${r.lastLearn ? r.lastLearn.slice(0, 16).replace("T", " ") : "never"}.`);
