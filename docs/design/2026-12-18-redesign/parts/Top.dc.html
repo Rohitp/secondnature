@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Top bar and notice</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>body{margin:0}</style>
+</helmet>
+<div class="th">
+<header class="sn-top">
+<a class="sn-askbox" href="Ask.dc.html"><span>Ask about your agents, lessons and branches</span><span class="th-kbd">⌘K</span></a>
+<div class="sn-top__who"><span class="sn-avatar" aria-hidden="true">R</span>Rohit</div>
+</header>
+<sc-if value="{{showFull}}" hint-placeholder-val="{{ true }}">
+<section class="sn-notice" aria-label="Something is broken">
+<div class="sn-notice__text">
+<b>Your Claude login expired on 18 Dec, so muninn has written no new lessons or summaries since.</b><br>
+Agents still get the lessons you kept, and their own notes still arrive. Run <span class="th-mono">claude auth login</span> to fix it. <span class="th-soft">Since 18 Dec, 14:02.</span> <a class="th-link sn-notice__fix" href="Connections.dc.html">Fix it</a>
+<details>
+<summary>What else still works</summary>
+<p style="margin: 6px 0 0">Ask answers from what is already written. Sessions from now on are read once you sign in again.</p>
+</details>
+</div>
+<div class="sn-notice__acts">
+<x-import component-from-global-scope="Tracehare.CopyButton" value="claude auth login" label="Copy the command" size="small"></x-import>
+<a class="th-btn th-btn--outline th-btn--small" href="Connections.dc.html">Let Codex write the notes</a>
+</div>
+</section>
+</sc-if>
+<sc-if value="{{showLine}}" hint-placeholder-val="{{ false }}">
+<p class="sn-line" role="status"><span><b>Claude login expired 18 Dec.</b> No new lessons or summaries are being written.</span><a class="th-link" href="Connections.dc.html">Fix it</a></p>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"broken":{"editor":"boolean","default":true},"full":{"editor":"boolean","default":false},"$preview":{"width":1208,"height":200}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const broken = this.props.broken === undefined ? true : !!this.props.broken;
+    const full = !!this.props.full;
+    return { showFull: broken && full, showLine: broken && !full };
+  }
+}
+</script>
+</body>
+</html>

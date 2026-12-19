@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>D. Agents coordinating, and the agent board</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>body{margin:0}</style>
+</helmet>
+<div class="sn-flow th" data-theme="light" style="width: 2368px">
+<h1 class="th-h1" style="font-size: 44px">D. Agents coordinating, and the agent board</h1>
+<p style="font-size: 20px; margin: 8px 0 0; max-width: 80ch">What needs you first, then who is working, who started whom, and what each agent last said.</p>
+<div class="sn-steps">
+<div class="sn-stepbox">
+<div class="sn-stepbox__frame"><div class="sn-stepbox__scale" aria-hidden="true"><dc-import name="Main" initial="needs" noproto="{{ yes }}" theme="light" hint-size="1440px,1000px"></dc-import></div></div>
+<div class="sn-stepbox__n">1. Home: an agent is waiting</div>
+<a class="th-link" href="Main.dc.html" style="font-size: 15px">Open it in the prototype</a>
+<p>The fixer's question is the next step, with its two answers to pick from and one send button.</p>
+</div>
+<div class="sn-stepbox">
+<div class="sn-stepbox__frame"><div class="sn-stepbox__scale" aria-hidden="true"><dc-import name="Board" initial="live" noproto="{{ yes }}" theme="light" hint-size="1440px,1000px"></dc-import></div></div>
+<div class="sn-stepbox__n">2. The board</div>
+<a class="th-link" href="Board.dc.html" style="font-size: 15px">Open it in the prototype</a>
+<p>Waiting for you at the top. Then the team as a tree: role, tool, task, state, latest note.</p>
+</div>
+<div class="sn-stepbox">
+<div class="sn-stepbox__frame"><div class="sn-stepbox__scale" aria-hidden="true"><dc-import name="Run" initial="going" noproto="{{ yes }}" theme="light" hint-size="1440px,1000px"></dc-import></div></div>
+<div class="sn-stepbox__n">3. A run still going</div>
+<a class="th-link" href="Run.dc.html" style="font-size: 15px">Open it in the prototype</a>
+<p>The same run as a story so far: who, how long, about how much.</p>
+</div>
+<div class="sn-stepbox">
+<div class="sn-stepbox__frame"><div class="sn-stepbox__scale" aria-hidden="true"><dc-import name="Run" initial="done" noproto="{{ yes }}" theme="light" hint-size="1440px,1000px"></dc-import></div></div>
+<div class="sn-stepbox__n">4. A run, afterwards</div>
+<a class="th-link" href="Run.dc.html" style="font-size: 15px">Open it in the prototype</a>
+<p>Header sentence, what went wrong, lanes per role in time, what muninn told each agent and whether it helped.</p>
+</div>
+<div class="sn-stepbox">
+<div class="sn-stepbox__frame"><div class="sn-stepbox__scale" aria-hidden="true"><dc-import name="Board" initial="live" mode="task" noproto="{{ yes }}" theme="light" hint-size="1440px,1000px"></dc-import></div></div>
+<div class="sn-stepbox__n">5. The same work, by task</div>
+<a class="th-link" href="Board.dc.html" style="font-size: 15px">Open it in the prototype</a>
+<p>Stuck first (a claim ran out), then in progress, not claimed yet, done today. Each task keeps its notes as a thread.</p>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2368,"height":620}}'>
+class Component extends DCLogic {
+  renderVals() { return { yes: true }; }
+}
+</script>
+</body>
+</html>

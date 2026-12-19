@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agents</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit}
+</style>
+</helmet>
+<div class="sn-root th" data-theme="{{theme}}">
+<div class="sn-app">
+<dc-import name="Nav" current="agents" broken="{{broken}}" hint-size="232px,100%"></dc-import>
+<div class="sn-col">
+<dc-import name="Top" broken="{{broken}}" hint-size="100%,60px"></dc-import>
+<main class="sn-main">
+<div class="sn-head">
+<div>
+<h1 class="th-h1">Agents</h1>
+<p>Who is working now and in the last day, across repos. What needs you comes first.</p>
+</div>
+<sc-if value="{{isLive}}" hint-placeholder-val="{{ true }}"><div class="th-soft" style="font-size: 15px; display: flex; gap: 8px; align-items: center"><span class="sn-busy" aria-hidden="true"></span>Live. Agents post their own notes.</div></sc-if>
+</div>
+
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{ false }}">
+<div class="sn-sec" aria-busy="true"><div class="sn-skel" style="height: 90px"></div><div class="sn-skel" style="height: 70px; margin-left: 28px"></div><div class="sn-skel" style="height: 70px; margin-left: 28px"></div></div>
+</sc-if>
+
+<sc-if value="{{isNone}}" hint-placeholder-val="{{ false }}">
+<div class="sn-sec">
+<x-import component-from-global-scope="Tracehare.EmptyState" kind="waiting" title="No runs yet." body="A run shows here when an agent starts in a repo muninn reads. Teams of agents that start each other show as one run, with lines between them." example="muninn ui --repos" example-label="See which repos muninn reads" example-kind="terminal"></x-import>
+</div>
+</sc-if>
+
+<sc-if value="{{isQuiet}}" hint-placeholder-val="{{ false }}">
+<div class="sn-sec">
+<x-import component-from-global-scope="Tracehare.EmptyState" kind="clear" title="No agents are working now. The last run ended 2 h ago."></x-import>
+</div>
+</sc-if>
+
+<sc-if value="{{isLive}}" hint-placeholder-val="{{ true }}">
+<section class="sn-sec" aria-labelledby="you">
+<div class="sn-sec__head"><h2 id="you">Waiting for you · 1</h2><span class="sn-aside">shop-api · <span class="th-mono">feat/refunds</span></span></div>
+<div class="sn-agent sn-agent--you">
+<div>
+<div class="sn-agent__role">fixer <span class="sn-tool"><b>CC</b>Claude Code</span><sc-if value="{{answered}}" hint-placeholder-val="{{ false }}"><span class="sn-state">Working</span></sc-if><sc-if value="{{notAnswered}}" hint-placeholder-val="{{ true }}"><x-import component-from-global-scope="Tracehare.Tag" kind="amber">Waiting for you</x-import></sc-if></div>
+<div class="sn-agent__task">Make the refund tests pass without a live payment provider.</div>
+<div class="sn-meta"><span class="th-keep">Worktree <span class="sn-wt">refunds-fixer</span></span><span class="th-keep">Branch <span class="sn-wt">feat/refunds-fixer</span></span><span class="th-keep">3 files changed, not committed</span></div>
+<div class="sn-agent__note"><b>fixer:</b> Which payment provider should the tests use? Stripe's test mode, or the fake provider in <span class="sn-code">test/fakes</span>? <span class="th-soft">12 min ago</span></div>
+<sc-if value="{{notAnswered}}" hint-placeholder-val="{{ true }}">
+<div class="sn-answer" style="max-width: 640px">
+<div class="sn-choices"><x-import component-from-global-scope="Tracehare.Button" variant="outline" size="small" on-click="{{pickFake}}">The fake provider in test/fakes</x-import><x-import component-from-global-scope="Tracehare.Button" variant="outline" size="small" on-click="{{pickStripe}}">Stripe's test mode</x-import></div>
+<label class="th-cap" for="ans">Or write your own answer. It goes to the fixer as a note.</label>
+<textarea id="ans" placeholder="For example: fake provider in unit tests, Stripe test mode in e2e" value="{{answer}}" onChange="{{typeAnswer}}"></textarea>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><x-import component-from-global-scope="Tracehare.Button" variant="main" on-click="{{send}}">Send to the fixer</x-import></div>
+</div>
+</sc-if>
+<sc-if value="{{answered}}" hint-placeholder-val="{{ false }}">
+<div class="sn-toast" role="status">Sent at 19:58. The fixer read it 4 s later and is working again.</div>
+</sc-if>
+</div>
+<div class="sn-agent__side"><span>Started by the coordinator · waiting 12 min</span></div>
+</div>
+</section>
+
+<div style="margin-top: 20px">
+<x-import component-from-global-scope="Tracehare.Callout" tone="warn" title="The builder and the fixer both changed src/refunds/limits.ts.">The builder's change is committed; the fixer's isn't. Merging both may clash. <button type="button" class="th-link" onClick="{{tellCoord}}">{{tellLabel}}</button></x-import>
+</div>
+
+<div class="sn-viewbar">
+<x-import component-from-global-scope="Tracehare.Segmented" label="Show" options="{{modes}}" value="{{mode}}" on-change="{{setMode}}"></x-import>
+<span class="th-soft" style="font-size: 15px">{{modeSay}}</span>
+</div>
+
+<sc-if value="{{byAgent}}" hint-placeholder-val="{{ true }}">
+<section class="sn-sec" aria-labelledby="now">
+<div class="sn-sec__head"><h2 id="now">Working now</h2><span class="sn-aside">Lines show who started whom</span></div>
+<div class="sn-team">
+<div class="sn-team__head"><span class="th-h3" style="font-size: 24px">shop-api · <span class="th-mono" style="font-size: 20px">feat/refunds</span></span><span class="th-soft" style="font-size: 15px">Now · going 41 min · about $6.20 · 4 agents and 1 subagent</span><a class="th-link" href="Run.dc.html" onClick="{{toLive}}" style="font-size: 15px">Read this run so far</a></div>
+<ul class="sn-tree">
+<li>
+<div class="sn-agent">
+<div>
+<div class="sn-agent__role">coordinator <span class="sn-tool"><b>CC</b>Claude Code</span><span class="sn-state">Working</span></div>
+<div class="sn-agent__task">Split the refunds work and check each part lands.</div>
+<div class="sn-meta"><span class="th-keep">Main checkout, on <span class="sn-wt">feat/refunds</span></span></div>
+<div class="sn-agent__note"><b>coordinator:</b> builder done with limits, reviewer checking. Fixer is waiting for the engineer. <span class="th-soft">2 min ago</span></div>
+</div>
+<div class="sn-agent__side"><span class="sn-busy" aria-hidden="true"></span><span>Working 41 min</span></div>
+</div>
+<ul>
+<li>
+<div class="sn-agent">
+<div>
+<div class="sn-agent__role">builder <span class="sn-tool"><b>CC</b>Claude Code</span><span class="sn-state sn-state--soft">Waiting for the reviewer</span></div>
+<div class="sn-agent__task">Add partial refunds to <span class="sn-code">POST /refunds</span>.</div>
+<div class="sn-meta"><span class="th-keep">Worktree <span class="sn-wt">refunds-builder</span></span><span class="th-keep">Branch <span class="sn-wt">feat/refunds-builder</span></span><span class="th-keep">7 files changed, committed</span></div>
+<div class="sn-agent__note"><b>builder:</b> tests pass, handing to reviewer. <span class="th-soft">6 min ago</span></div>
+</div>
+<div class="sn-agent__side"><span>Waiting 6 min</span></div>
+</div>
+<ul>
+<li>
+<div class="sn-agent sn-agent--done">
+<div>
+<div class="sn-agent__role">qa <details class="sn-word" style="font-weight: 400; font-size: 15px"><summary>subagent</summary><span>Subagent: an agent another agent started for one small job, here by the builder. It ends when the job is done.</span></details> <span class="sn-tool"><b>CC</b>Claude Code</span><span class="sn-state sn-state--soft">Done</span></div>
+<div class="sn-meta"><span class="th-keep">In the builder's worktree</span></div>
+<div class="sn-agent__note"><b>qa:</b> 14 cases pass, 0 fail. <span class="th-soft">11 min ago</span></div>
+</div>
+<div class="sn-agent__side"><span>Took 4 min</span></div>
+</div>
+</li>
+</ul>
+</li>
+<li>
+<div class="sn-agent">
+<div>
+<div class="sn-agent__role">reviewer <span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span><span class="sn-state">Working</span></div>
+<div class="sn-agent__task">Review partial refunds against the plan.</div>
+<div class="sn-meta"><span class="th-keep">Worktree <span class="sn-wt">refunds-review</span></span><span class="th-keep">At the builder's last commit</span><span class="th-keep">reads only, changes nothing</span></div>
+<div class="sn-agent__note"><b>reviewer:</b> reading <span class="sn-code">refunds.service.ts</span>, 2 of 5 files done. <span class="th-soft">1 min ago</span></div>
+</div>
+<div class="sn-agent__side"><span class="sn-busy" aria-hidden="true"></span><span>Working 6 min</span></div>
+</div>
+</li>
+<li>
+<div class="sn-quiet-line"><b>fixer</b> <span class="sn-tool"><b>CC</b></span><sc-if value="{{notAnswered}}" hint-placeholder-val="{{ true }}"><span>is waiting for you.</span> <a class="th-link" href="#you">Its question is above</a></sc-if><sc-if value="{{answered}}" hint-placeholder-val="{{ false }}"><span>is working again.</span></sc-if></div>
+</li>
+</ul>
+</li>
+</ul>
+</div>
+</section>
+
+<section class="sn-sec" aria-labelledby="asked">
+<div class="sn-sec__head"><h2 id="asked">What agents asked muninn, last hour</h2></div>
+<div class="sn-rows">
+<div class="sn-row"><div>The fixer looked up “payment provider for tests” and found nothing, so it asked you.</div><div class="sn-row__side">19:44</div></div>
+<div class="sn-row"><div>The coordinator looked up “partial refunds” and found 2 lessons and yesterday's run.</div><div class="sn-row__side">19:21</div></div>
+<div class="sn-row"><div>The builder read where the last session on <span class="sn-code">feat/refunds</span> left off.</div><div class="sn-row__side">19:18</div></div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{byTask}}" hint-placeholder-val="{{ false }}">
+<section class="sn-sec" aria-labelledby="stuck">
+<div class="sn-sec__head"><h2 id="stuck"><details class="sn-word"><summary>Claim</summary><span>Claim: an agent marks a task as its own, so no other agent starts it. The mark lasts 30 min unless the agent posts a note.</span></details> ran out · 1</h2><span class="sn-aside">Nothing to do: the coordinator hands these on</span></div>
+<div class="sn-task">
+<div class="sn-task__top"><div><div class="sn-task__title">Update the refunds section of the API docs</div>
+<div class="sn-meta"><span class="th-keep">Claimed by the builder at 19:21</span><span class="th-keep">Last note 19:24</span><span class="th-keep">shop-api · <span class="sn-code">feat/refunds</span></span></div></div>
+<div class="sn-row__side"><span class="sn-state sn-state--soft">Open again since 19:54</span></div></div>
+<p style="margin: 6px 0 0; font-size: 15px">The builder stopped at 19:24 to finish partial refunds first. The coordinator will give it to the next free agent.</p>
+<details><summary>3 notes</summary><ul class="sn-thread"><li><b>coordinator, 19:20:</b> docs for partial refunds, after the endpoint lands.</li><li><b>builder, 19:21:</b> claimed.</li><li><b>builder, 19:24:</b> waiting for the endpoint to settle before writing.</li></ul></details>
+</div>
+</section>
+
+<section class="sn-sec" aria-labelledby="prog">
+<div class="sn-sec__head"><h2 id="prog">In progress · 3</h2><span class="sn-aside">1 of them waiting for you</span></div>
+<div class="sn-task">
+<div class="sn-task__top"><div><div class="sn-task__title">Add partial refunds to <span class="sn-code">POST /refunds</span></div>
+<div class="sn-meta"><span class="th-keep">builder <span class="sn-tool"><b>CC</b></span></span><span class="th-keep">Claimed 19:18</span><span class="th-keep">Worktree <span class="sn-wt">refunds-builder</span></span></div></div>
+<div class="sn-row__side"><span class="sn-state sn-state--soft">Waiting for the reviewer</span></div></div>
+<details><summary>5 notes</summary><ul class="sn-thread"><li><b>builder, 19:18:</b> claimed. Reading the plan.</li><li><b>builder, 19:30:</b> 5 of 6 test runs failed on the limit check; fixed in limits.ts.</li><li><b>qa, 19:47:</b> 14 cases pass, 0 fail.</li><li><b>builder, 19:52:</b> tests pass, handing to reviewer.</li><li><b>coordinator, 19:56:</b> reviewer has it.</li></ul></details>
+</div>
+<div class="sn-task">
+<div class="sn-task__top"><div><div class="sn-task__title">Review partial refunds against the plan</div>
+<div class="sn-meta"><span class="th-keep">reviewer <span class="sn-tool"><b>CX</b></span></span><span class="th-keep">Claimed 19:52</span><span class="th-keep">2 of 5 files read</span></div></div>
+<div class="sn-row__side"><span class="sn-state">Working</span></div></div>
+</div>
+<div class="sn-task">
+<div class="sn-task__top"><div><div class="sn-task__title">Make the refund tests pass without a live payment provider</div>
+<div class="sn-meta"><span class="th-keep">fixer <span class="sn-tool"><b>CC</b></span></span><span class="th-keep">Claimed 19:40</span><span class="th-keep">Worktree <span class="sn-wt">refunds-fixer</span></span></div></div>
+<div class="sn-row__side"><a class="th-link" href="#you" style="font-size: 15px">Waiting for you, above</a></div></div>
+</div>
+</section>
+
+<section class="sn-sec" aria-labelledby="open">
+<div class="sn-sec__head"><h2 id="open">Not claimed yet · 2</h2><span class="sn-aside">The coordinator gives these to free agents</span></div>
+<div class="sn-task"><div class="sn-task__top"><div><div class="sn-task__title">Show the refund limit on the admin order page</div><div class="sn-meta"><span class="th-keep">Added by the coordinator at 19:17</span><span class="th-keep">After partial refunds land</span></div></div></div></div>
+<div class="sn-task"><div class="sn-task__top"><div><div class="sn-task__title">Backfill refund records for orders before 1 Dec</div><div class="sn-meta"><span class="th-keep">Added by the coordinator at 19:17</span></div></div></div></div>
+</section>
+
+<section class="sn-sec" aria-labelledby="donet">
+<div class="sn-sec__head"><h2 id="donet">Done today · 2</h2></div>
+<div class="sn-task"><div class="sn-task__top"><div><div class="sn-task__title">Write qa cases for refund limits</div><div class="sn-meta"><span class="th-keep">qa, subagent of the builder</span><span class="th-keep">14 cases, all pass</span></div></div><div class="sn-row__side"><span class="sn-state sn-state--soft">Done 19:47</span></div></div></div>
+<div class="sn-task"><div class="sn-task__top"><div><div class="sn-task__title">Update the README install steps</div><div class="sn-meta"><span class="th-keep">web-app · Cursor session</span></div></div><div class="sn-row__side"><span class="sn-state sn-state--soft">Done 17:02</span></div></div></div>
+</section>
+</sc-if>
+
+</sc-if>
+
+<sc-if value="{{showDay}}" hint-placeholder-val="{{ true }}">
+<section class="sn-sec" aria-labelledby="day">
+<div class="sn-sec__head"><h2 id="day">Last day</h2></div>
+<div class="sn-rows">
+<a class="sn-row" href="Run.dc.html" onClick="{{toDone}}">
+<div><div class="sn-row__title">Yesterday 15:10 · shop-api · <span class="sn-code">feat/refunds</span>: coordinator, builder and reviewer</div>
+<div class="sn-meta"><span class="th-keep">74 min</span><span class="th-keep">about $11.40</span><span class="th-keep"><span class="sn-tool"><b>CC</b>Claude Code</span><span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span></span></div></div>
+<div class="sn-row__side"><x-import component-from-global-scope="Tracehare.Tag" kind="amber">Sent back once</x-import></div>
+</a>
+<a class="sn-row" href="Run.dc.html" onClick="{{toDone}}">
+<div><div class="sn-row__title">Today 16:40 · web-app · <span class="sn-code">main</span>: one session</div>
+<div class="sn-meta"><span class="th-keep">22 min</span><span class="th-keep">about $0.90</span><span class="th-keep"><span class="sn-tool sn-tool--cu"><b>CU</b>Cursor</span></span></div></div>
+<div class="sn-row__side">Done</div>
+</a>
+</div>
+</section>
+</sc-if>
+</main>
+</div>
+</div>
+<sc-if value="{{showProto}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Proto" states="{{protoStates}}" current="{{view}}" theme="{{theme}}" broken="{{broken}}" on-state="{{setView}}" on-theme="{{setTheme}}" on-broken="{{setBroken}}" hint-size="0px,0px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["","light","dark","contrast"],"default":""},"initial":{"editor":"enum","options":["live","quiet","none","loading"],"default":"live"},"noproto":{"editor":"boolean","default":false},"mode":{"editor":"enum","options":["agent","task"],"default":"agent"},"$preview":{"width":1440,"height":2100}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: null, answered: false, theme: null, broken: null }; }
+  componentDidMount() {
+    try { const t = localStorage.getItem('sn-theme'); const b = localStorage.getItem('sn-broken'); this.setState({ theme: t || null, broken: b === null ? null : b === '1' }); } catch (e) {}
+  }
+  renderVals() {
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+    const view = this.state.view || this.props.initial || 'live';
+    const theme = this.props.theme || this.state.theme || 'light';
+    const broken = this.state.broken === null ? true : this.state.broken;
+    return {
+      theme, broken, view,
+      isLive: view === 'live', isQuiet: view === 'quiet', isNone: view === 'none', isLoading: view === 'loading',
+      showDay: view === 'live' || view === 'quiet',
+      answered: this.state.answered, notAnswered: !this.state.answered,
+      send: () => this.setState({ answered: true }),
+      mode: this.state.mode || this.props.mode || 'agent', byAgent: (this.state.mode || this.props.mode || 'agent') === 'agent', byTask: (this.state.mode || this.props.mode) === 'task',
+      modes: [{ value: 'agent', label: 'By agent' }, { value: 'task', label: 'By task' }],
+      modeSay: (this.state.mode || this.props.mode) === 'task' ? 'By task: what work is left, and who holds it.' : 'By agent: who is working, and who started whom.',
+      setMode: (v) => this.setState({ mode: v }),
+      tellCoord: () => this.setState({ told: true }),
+      tellLabel: this.state.told ? 'Sent. The coordinator will merge the builder\'s change, then the fixer\'s.' : 'Ask the coordinator to merge the builder\'s first',
+      answer: this.state.answer || '',
+      typeAnswer: (e) => this.setState({ answer: e.target.value }),
+      pickFake: () => this.setState({ answer: 'Use the fake provider in test/fakes.' }),
+      pickStripe: () => this.setState({ answer: "Use Stripe's test mode." }),
+      toLive: () => save('sn-run', 'going'),
+      toDone: () => save('sn-run', 'done'),
+      showProto: !this.props.noproto,
+      protoStates: [{ id: 'live', label: 'Agents working' }, { id: 'quiet', label: 'Nothing running' }, { id: 'none', label: 'No runs yet' }, { id: 'loading', label: 'Loading' }],
+      setView: (v) => this.setState({ view: v, answered: false }),
+      setTheme: (t) => { save('sn-theme', t); this.setState({ theme: t }); },
+      setBroken: (b) => { save('sn-broken', b ? '1' : '0'); this.setState({ broken: b }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

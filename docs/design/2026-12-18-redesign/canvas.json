@@ -1,0 +1,326 @@
+{
+"v": 3,
+"createdOnFiles": {
+"v": 1,
+"at": "2026-12-18T20:12:00Z"
+},
+"title": "secondnature, December redesign",
+"launch": {
+"view": "canvas",
+"page": "flows"
+},
+"pages": [
+{
+"id": "flows",
+"name": "Start here: flows"
+},
+{
+"id": "screens",
+"name": "Screens"
+},
+{
+"id": "looks",
+"name": "Themes and phone"
+},
+{
+"id": "parts",
+"name": "Parts and notes"
+}
+],
+"boards": {
+"Main.dc.html": {
+"x": 0,
+"y": 0,
+"w": 1440,
+"h": 1400,
+"title": "Home",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Nav.dc.html": {
+"x": 0,
+"y": 0,
+"w": 232,
+"h": 900,
+"title": "Side nav (part)",
+"page": "parts"
+},
+"Top.dc.html": {
+"x": 312,
+"y": 0,
+"w": 1208,
+"h": 200,
+"title": "Top bar and notice (part)",
+"page": "parts"
+},
+"Proto.dc.html": {
+"x": 312,
+"y": 280,
+"w": 560,
+"h": 160,
+"title": "Prototype control (part)",
+"page": "parts"
+},
+"Review.dc.html": {
+"x": 1520,
+"y": 0,
+"w": 1440,
+"h": 1500,
+"title": "Review",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Board.dc.html": {
+"x": 0,
+"y": 1700,
+"w": 1440,
+"h": 2100,
+"title": "Agents (board)",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Run.dc.html": {
+"x": 1520,
+"y": 1700,
+"w": 1440,
+"h": 2300,
+"title": "A run",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Lessons.dc.html": {
+"x": 3040,
+"y": 0,
+"w": 1440,
+"h": 1900,
+"title": "Lessons",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Lesson.dc.html": {
+"x": 4560,
+"y": 0,
+"w": 1440,
+"h": 2000,
+"title": "A lesson",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Connections.dc.html": {
+"x": 1520,
+"y": 4200,
+"w": 1440,
+"h": 1500,
+"title": "Connections",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Branches.dc.html": {
+"x": 3040,
+"y": 1700,
+"w": 1440,
+"h": 1250,
+"title": "Branches",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Branch.dc.html": {
+"x": 4560,
+"y": 1700,
+"w": 1440,
+"h": 1300,
+"title": "A branch",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Ask.dc.html": {
+"x": 0,
+"y": 4200,
+"w": 1440,
+"h": 1300,
+"title": "Ask",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"Settings.dc.html": {
+"x": 3040,
+"y": 4200,
+"w": 1440,
+"h": 1400,
+"title": "Settings",
+"page": "screens",
+"expand": "fill",
+"is_interactive": true
+},
+"HomeDark.dc.html": {
+"x": 0,
+"y": 0,
+"w": 1440,
+"h": 1400,
+"title": "Home, dark",
+"page": "looks"
+},
+"ReviewDark.dc.html": {
+"x": 1520,
+"y": 0,
+"w": 1440,
+"h": 1500,
+"title": "Review, dark",
+"page": "looks"
+},
+"BoardDark.dc.html": {
+"x": 3040,
+"y": 0,
+"w": 1440,
+"h": 2100,
+"title": "Agents board, dark",
+"page": "looks"
+},
+"BoardContrast.dc.html": {
+"x": 4560,
+"y": 0,
+"w": 1440,
+"h": 2150,
+"title": "Agents board, high contrast",
+"page": "looks"
+},
+"HomePhone.dc.html": {
+"x": 0,
+"y": 2200,
+"w": 390,
+"h": 1900,
+"title": "Home, phone",
+"page": "looks"
+},
+"ReviewPhone.dc.html": {
+"x": 470,
+"y": 2200,
+"w": 390,
+"h": 2600,
+"title": "Review, phone",
+"page": "looks"
+},
+"BoardPhone.dc.html": {
+"x": 940,
+"y": 2200,
+"w": 390,
+"h": 3700,
+"title": "Agents board, phone",
+"page": "looks"
+},
+"FlowA.dc.html": {
+"x": 0,
+"y": 0,
+"w": 2368,
+"h": 620,
+"title": "A. Merging lessons",
+"page": "flows"
+},
+"FlowB.dc.html": {
+"x": 0,
+"y": 760,
+"w": 2368,
+"h": 620,
+"title": "B. Low-friction flows",
+"page": "flows"
+},
+"FlowD.dc.html": {
+"x": 0,
+"y": 1520,
+"w": 2368,
+"h": 620,
+"title": "D. Agents and the board",
+"page": "flows"
+},
+"FlowC.dc.html": {
+"x": 0,
+"y": 2280,
+"w": 1904,
+"h": 620,
+"title": "C. Claude, Codex and other tools",
+"page": "flows"
+},
+"FlowE.dc.html": {
+"x": 0,
+"y": 3040,
+"w": 1904,
+"h": 620,
+"title": "E. Explanations",
+"page": "flows"
+},
+"Notes.dc.html": {
+"x": 1600,
+"y": 0,
+"w": 1040,
+"h": 2700,
+"title": "Notes",
+"page": "parts"
+}
+},
+"order": [
+"Main.dc.html",
+"Nav.dc.html",
+"Top.dc.html",
+"Proto.dc.html",
+"Review.dc.html",
+"Board.dc.html",
+"Run.dc.html",
+"Lessons.dc.html",
+"Lesson.dc.html",
+"Connections.dc.html",
+"Branches.dc.html",
+"Branch.dc.html",
+"Ask.dc.html",
+"Settings.dc.html",
+"HomeDark.dc.html",
+"ReviewDark.dc.html",
+"BoardDark.dc.html",
+"BoardContrast.dc.html",
+"HomePhone.dc.html",
+"ReviewPhone.dc.html",
+"BoardPhone.dc.html",
+"FlowA.dc.html",
+"FlowB.dc.html",
+"FlowD.dc.html",
+"FlowC.dc.html",
+"FlowE.dc.html",
+"Notes.dc.html"
+],
+"notes": {
+"flowsTitle": {
+"x": 0,
+"y": -300,
+"text": "Start here: flows",
+"kind": "title1",
+"maxW": 2368,
+"page": "flows"
+},
+"flowsHow": {
+"x": 2480,
+"y": 0,
+"w": 420,
+"text": "Each flow is a strip of real screens in the right state. The screens themselves are on the Screens page: press Play on any of them to click through. A, B and D first, as the brief asks.",
+"page": "flows",
+"fill": "orange"
+}
+},
+"designSystems": [
+{
+"title": "Tracehare design system",
+"namespace": "tracehare",
+"artifact": "https://claude.ai/artifact/Ev2giJkcdoHaH7vjiZE74K",
+"version": "1796834795-48ed",
+"copiedAt": "2026-12-18T20:12:00Z"
+}
+]
+}

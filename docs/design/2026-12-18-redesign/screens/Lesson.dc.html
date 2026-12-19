@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A lesson</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit}
+</style>
+</helmet>
+<div class="sn-root th" data-theme="{{theme}}">
+<div class="sn-app">
+<dc-import name="Nav" current="lessons" broken="{{broken}}" hint-size="232px,100%"></dc-import>
+<div class="sn-col">
+<dc-import name="Top" broken="{{broken}}" hint-size="100%,60px"></dc-import>
+<main class="sn-main">
+<div class="sn-head">
+<div style="max-width: 820px">
+<a class="th-link" href="Lessons.dc.html" style="font-size: 15px">‹ Lessons</a>
+<div class="sn-card__kind" style="margin-top: 10px"><span class="th-cap">Lesson · every repo</span><x-import component-from-global-scope="Tracehare.AiLabel" kind="written"></x-import><sc-if value="{{isAfter}}" hint-placeholder-val="{{ false }}"><span>Updated 18 Dec</span></sc-if></div>
+<h1 class="th-h2" style="margin-top: 8px; font-size: 30px; line-height: 1.2">Explain any tool, setting or label in plain words before naming it<sc-if value="{{isAfter}}" hint-placeholder-val="{{ false }}">, and say where it appears on the page</sc-if>.</h1>
+<sc-if value="{{isPending}}" hint-placeholder-val="{{ true }}"><p style="font-size: 15px; margin: 10px 0 0">1 suggested edit waits: add “and say where it appears on the page”. <a class="th-link" href="Review.dc.html">Review it</a></p></sc-if>
+</div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><x-import component-from-global-scope="Tracehare.Button" variant="outline" size="small">Edit the words</x-import><x-import component-from-global-scope="Tracehare.Button" variant="quiet" size="small">Stop telling agents</x-import></div>
+</div>
+
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{ false }}">
+<div aria-busy="true"><div class="sn-skel" style="margin-top: 24px"></div><div class="sn-skel" style="width: 70%"></div><div class="sn-skel" style="height: 120px"></div></div>
+</sc-if>
+
+<sc-if value="{{showBody}}" hint-placeholder-val="{{ true }}">
+<div class="sn-sec" style="margin-top: 24px">
+<div class="sn-sec__head"><h2>Why it exists</h2></div>
+<p style="font-size: 20px; line-height: 1.45; margin: 0; max-width: 64ch">You asked what something meant 35 times, including <q>what is only when searched?</q><sc-if value="{{isAfter}}" hint-placeholder-val="{{ false }}">, and where something was on the page 3 times</sc-if>.</p>
+</div>
+
+<div class="sn-sec">
+<div class="sn-sec__head"><h2>When it's told</h2></div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center">
+<span style="font-size: 17px"><b>Every session</b>, in every repo. Told at the start of each session, before the agent does anything. It uses 1 of the 5 places shared by every repo.</span>
+<x-import component-from-global-scope="Tracehare.Button" variant="outline" size="small">Change when it's told</x-import>
+</div>
+</div>
+
+<div class="sn-sec">
+<div class="sn-sec__head"><h2>Did it work?</h2><span class="sn-aside">Each mark is one session it could have happened in, oldest first</span></div>
+<sc-if value="{{isReady}}" hint-placeholder-val="{{ true }}">
+<p style="font-size: 20px; line-height: 1.45; margin: 0 0 12px; max-width: 64ch">Told in 40 Claude Code sessions since you kept it on 21 Nov, and in 6 Codex sessions since Codex was connected on 4 Dec. The problem hasn't been seen in any of them.</p>
+<x-import component-from-global-scope="Tracehare.ResultStrip" results="{{results}}"></x-import>
+<p class="th-soft" style="font-size: 15px; margin: 8px 0 0">Filled: told, and the problem didn&#39;t happen. Blank: told, but nothing in that session needed explaining, so there was nothing to check. It happened once on 3 Dec, in a Codex session that wasn&#39;t told.</p>
+</sc-if>
+<sc-if value="{{isUnknown}}" hint-placeholder-val="{{ false }}">
+<p style="font-size: 20px; line-height: 1.45; margin: 0 0 8px; max-width: 64ch">Can't tell yet. It was told in 4 sessions since 18 Dec, and nothing in them needed explaining, so muninn had nothing to check.</p>
+<p class="th-soft" style="font-size: 15px; margin: 0">muninn shows a result once a session uses a tool, setting or label the developer hasn't seen before.</p>
+</sc-if>
+<div class="sn-scroll" style="margin-top: 20px">
+<table class="sn-table" style="min-width: 680px">
+<thead><tr><th scope="col" style="width: 20%">Tool</th><th scope="col" style="width: 20%">Told in</th><th scope="col" style="width: 26%">Came back</th><th scope="col" style="width: 34%">How it's told</th></tr></thead>
+<tbody>
+<tr><td><span class="sn-tool"><b>CC</b>Claude Code</span></td><td>40 sessions</td><td>0 times</td><td>By hooks, at session start</td></tr>
+<tr><td><span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span></td><td>6 sessions, since 4 Dec</td><td>0 times since 4 Dec. Once before, on 3 Dec, when Codex wasn't told</td><td>By hooks, after you approved them in Codex</td></tr>
+<tr><td><span class="sn-tool sn-tool--cu"><b>CU</b>Cursor</span></td><td>Unknown</td><td>Unknown</td><td>By a rules file. Cursor doesn't say when it reads it. <a class="th-link" href="Connections.dc.html">Why</a></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+
+<div class="sn-sec">
+<div class="sn-sec__head"><h2>Changes</h2><span class="sn-aside">Newest first</span></div>
+<sc-if value="{{isAfter}}" hint-placeholder-val="{{ false }}"><div class="sn-hist"><div><b>18 Dec</b></div><div>Updated with what you said in Codex on 25 Nov. Added <span class="sn-add">“, and say where it appears on the page”</span>.</div></div></sc-if>
+<div class="sn-hist"><div><b>21 Nov</b></div><div>Kept. Words written by Claude from 35 of your questions in Claude Code, 4 to 21 Nov.</div></div>
+</div>
+
+<div class="sn-sec">
+<div class="sn-sec__head"><h2>Where it came from · {{evCount}}</h2><span class="sn-aside">Showing 4</span></div>
+<sc-if value="{{isAfter}}" hint-placeholder-val="{{ false }}"><div class="sn-ev"><div><b>25 Nov</b><br><span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span></div><div>You: <q>where is that on the page?</q> <x-import component-from-global-scope="Tracehare.Tag" kind="soft">Added 18 Dec</x-import></div></div>
+<div class="sn-ev"><div><b>25 Nov</b><br><span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span></div><div>You: <q>which tab is “only when searched” on?</q> <x-import component-from-global-scope="Tracehare.Tag" kind="soft">Added 18 Dec</x-import></div></div></sc-if>
+<div class="sn-ev"><div><b>20 Nov</b><br><span class="sn-tool"><b>CC</b>Claude Code</span></div><div>You: <q>what is only when searched?</q></div></div>
+<div class="sn-ev"><div><b>12 Nov</b><br><span class="sn-tool"><b>CC</b>Claude Code</span></div><div>You: <q>i dont understand this</q>, about the pnpm <span class="sn-code">allowBuilds</span> advice.</div></div>
+</div>
+</sc-if>
+</main>
+</div>
+</div>
+<sc-if value="{{showProto}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Proto" states="{{protoStates}}" current="{{view}}" theme="{{theme}}" broken="{{broken}}" on-state="{{setView}}" on-theme="{{setTheme}}" on-broken="{{setBroken}}" hint-size="0px,0px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["","light","dark","contrast"],"default":""},"initial":{"editor":"enum","options":["pending","ready","unknown","loading"],"default":"pending"},"noproto":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":2000}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: null, how: 'every', theme: null, broken: null }; }
+  componentDidMount() {
+    try { const t = localStorage.getItem('sn-theme'); const b = localStorage.getItem('sn-broken'); this.setState({ theme: t || null, broken: b === null ? null : b === '1' }); } catch (e) {}
+  }
+  renderVals() {
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+    const view = this.state.view || this.props.initial || 'pending';
+    const says = {
+      every: 'At the start of every session, in every repo. It uses 1 of the 5 places for every repo.',
+      word: 'Only when you or the agent say “what is”, “setting”, “label” or “option”.',
+      search: 'Never on its own. Agents find it when they ask muninn.'
+    };
+    const r = [];
+    for (let i = 0; i < 46; i++) r.push(i % 7 === 3 ? 'none' : 'pass');
+    return {
+      theme: this.props.theme || this.state.theme || 'light',
+      broken: this.state.broken === null ? true : this.state.broken, view,
+      isReady: view === 'ready' || view === 'pending', isAfter: view !== 'pending', isPending: view === 'pending', evCount: view === 'pending' ? 35 : 38, isUnknown: view === 'unknown', isLoading: view === 'loading', showBody: view !== 'loading',
+      how: this.state.how, howSay: says[this.state.how],
+      howOpts: [{ value: 'every', label: 'Every session' }, { value: 'word', label: 'When a word comes up' }, { value: 'search', label: 'Only when searched' }],
+      setHow: (v) => this.setState({ how: v }),
+      results: r,
+      showProto: !this.props.noproto,
+      protoStates: [{ id: 'pending', label: 'Edit waiting' }, { id: 'ready', label: 'After the update' }, { id: 'unknown', label: "Can't tell yet" }, { id: 'loading', label: 'Loading' }],
+      setView: (v) => this.setState({ view: v }),
+      setTheme: (t) => { save('sn-theme', t); this.setState({ theme: t }); },
+      setBroken: (b) => { save('sn-broken', b ? '1' : '0'); this.setState({ broken: b }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

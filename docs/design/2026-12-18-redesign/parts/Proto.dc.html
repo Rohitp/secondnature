@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Prototype control</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>body{margin:0}</style>
+</helmet>
+<aside class="sn-proto" aria-label="Prototype only: switch states">
+<div class="sn-proto__row" style="margin-top: 0">
+<span class="sn-proto__lab">Prototype only</span>
+<button type="button" class="sn-proto__hide" aria-expanded="{{openStr}}" onClick="{{toggle}}">{{toggleLabel}}</button>
+</div>
+<sc-if value="{{open}}" hint-placeholder-val="{{ true }}">
+<div class="sn-proto__row"><span class="sn-proto__lab">State</span>
+<sc-for list="{{states}}" as="s" hint-placeholder-count="4"><button type="button" aria-pressed="{{s.on}}" onClick="{{s.pick}}">{{s.label}}</button></sc-for>
+</div>
+<div class="sn-proto__row"><span class="sn-proto__lab">Theme</span>
+<sc-for list="{{themes}}" as="s" hint-placeholder-count="3"><button type="button" aria-pressed="{{s.on}}" onClick="{{s.pick}}">{{s.label}}</button></sc-for>
+</div>
+<div class="sn-proto__row"><span class="sn-proto__lab">Claude login</span>
+<sc-for list="{{logins}}" as="s" hint-placeholder-count="2"><button type="button" aria-pressed="{{s.on}}" onClick="{{s.pick}}">{{s.label}}</button></sc-for>
+</div>
+</sc-if>
+</aside>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"states":{"editor":null},"current":{"editor":"text","default":""},"theme":{"editor":"text","default":"light"},"broken":{"editor":"boolean","default":true},"onState":{"editor":null},"onTheme":{"editor":null},"onBroken":{"editor":null},"$preview":{"width":560,"height":160}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { open: true }; }
+  renderVals() {
+    const p = this.props;
+    const list = p.states || [{ id: 'ready', label: 'Ready' }, { id: 'loading', label: 'Loading' }];
+    const cur = p.current || list[0].id;
+    const f = (fn, v) => () => { if (typeof fn === 'function') fn(v); };
+    return {
+      open: this.state.open, openStr: this.state.open ? 'true' : 'false',
+      toggleLabel: this.state.open ? 'Hide' : 'Show',
+      toggle: () => this.setState({ open: !this.state.open }),
+      states: list.map((s) => ({ label: s.label, on: s.id === cur ? 'true' : 'false', pick: f(p.onState, s.id) })),
+      themes: [['light', 'Light'], ['dark', 'Dark'], ['contrast', 'High contrast']].map(([id, label]) => ({ label, on: (p.theme || 'light') === id ? 'true' : 'false', pick: f(p.onTheme, id) })),
+      logins: [[true, 'Expired'], [false, 'Signed in']].map(([v, label]) => ({ label, on: (p.broken === undefined ? true : !!p.broken) === v ? 'true' : 'false', pick: f(p.onBroken, v) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

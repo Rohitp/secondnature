@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit}
+</style>
+</helmet>
+<div class="sn-root th" data-theme="{{theme}}">
+<div class="sn-app">
+<dc-import name="Nav" current="settings" broken="{{broken}}" hint-size="232px,100%"></dc-import>
+<div class="sn-col">
+<dc-import name="Top" broken="{{broken}}" hint-size="100%,60px"></dc-import>
+<main class="sn-main">
+<div class="sn-head"><div><h1 class="th-h1">Settings</h1><p>Saved on this Mac, in <span class="sn-code">~/.muninn</span>.</p></div></div>
+<div style="display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; margin-top: 24px">
+<div style="flex: 1 1 220px; max-width: 260px; min-width: 0">
+<x-import component-from-global-scope="Tracehare.SettingsNav" groups="{{groups}}" current="lessons" label="Settings"></x-import>
+</div>
+<div style="flex: 999 1 520px; min-width: 0">
+<div class="sn-sec" style="margin-top: 0">
+<div class="sn-sec__head"><h2>Lessons</h2></div>
+<x-import component-from-global-scope="Tracehare.SettingRow" label="Told every session, per repo" help="Past this, muninn asks which lesson to tell only when a word comes up, so the start of each session stays short.">
+<x-import component-from-global-scope="Tracehare.Segmented" label="Per repo" options="{{perRepo}}" value="10"></x-import>
+</x-import>
+<x-import component-from-global-scope="Tracehare.SettingRow" label="Told every session, in every repo">
+<x-import component-from-global-scope="Tracehare.Segmented" label="Every repo" options="{{everyRepo}}" value="5"></x-import>
+</x-import>
+<x-import component-from-global-scope="Tracehare.SettingRow" label="Suggestions shown at a time" read-only="{{yes}}" value="5, best first. The rest wait in order." help="Best means seen in more sessions, can be checked, and costs more when it happens."></x-import>
+<x-import component-from-global-scope="Tracehare.SettingRow" label="Lessons you didn't keep" read-only="{{yes}}" value="Block look-alikes from coming back."></x-import>
+</div>
+<div class="sn-sec">
+<div class="sn-sec__head"><h2>Repos muninn reads</h2></div>
+<div class="sn-rows">
+<div class="sn-row"><div><div class="sn-row__title">shop-api</div><div class="sn-row__sub"><span class="sn-code">~/projects/shop-api</span> · 141 sessions</div></div><div class="sn-row__side"><x-import component-from-global-scope="Tracehare.Switch" checked="{{yes}}" label="Read shop-api"></x-import></div></div>
+<div class="sn-row"><div><div class="sn-row__title">web-app</div><div class="sn-row__sub"><span class="sn-code">~/projects/web-app</span> · 71 sessions</div></div><div class="sn-row__side"><x-import component-from-global-scope="Tracehare.Switch" checked="{{yes}}" label="Read web-app"></x-import></div></div>
+</div>
+</div>
+<div class="sn-sec">
+<div class="sn-sec__head"><h2>Privacy</h2></div>
+<x-import component-from-global-scope="Tracehare.SettingRow" label="What muninn keeps" read-only="{{yes}}" value="Your sessions, redacted, on this Mac. Nothing is sent anywhere except to the AI that writes notes and lessons."></x-import>
+<x-import component-from-global-scope="Tracehare.SettingRow" label="Never kept" read-only="{{yes}}" value="Text you wrap in &lt;private&gt;, and anything that looks like a key or password."></x-import>
+</div>
+</div>
+</div>
+</main>
+</div>
+</div>
+<sc-if value="{{showProto}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Proto" states="{{protoStates}}" current="ready" theme="{{theme}}" broken="{{broken}}" on-state="{{noop}}" on-theme="{{setTheme}}" on-broken="{{setBroken}}" hint-size="0px,0px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["","light","dark","contrast"],"default":""},"noproto":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":1400}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { theme: null, broken: null }; }
+  componentDidMount() {
+    try { const t = localStorage.getItem('sn-theme'); const b = localStorage.getItem('sn-broken'); this.setState({ theme: t || null, broken: b === null ? null : b === '1' }); } catch (e) {}
+  }
+  renderVals() {
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+    return {
+      theme: this.props.theme || this.state.theme || 'light',
+      broken: this.state.broken === null ? true : this.state.broken, yes: true,
+      groups: [
+        { title: 'muninn', items: [{ id: 'lessons', label: 'Lessons' }, { id: 'repos', label: 'Repos' }, { id: 'privacy', label: 'Privacy' }] },
+        { title: 'Tools', items: [{ id: 'connections', label: 'Connections', href: 'Connections.dc.html' }] },
+        { title: 'You', items: [{ id: 'display', label: 'Display' }] }
+      ],
+      perRepo: ['5', '10', '15'], everyRepo: ['3', '5', '8'],
+      showProto: !this.props.noproto,
+      protoStates: [{ id: 'ready', label: 'Settings' }], noop: () => {},
+      setTheme: (t) => { save('sn-theme', t); this.setState({ theme: t }); },
+      setBroken: (b) => { save('sn-broken', b ? '1' : '0'); this.setState({ broken: b }); }
+    };
+  }
+}
+</script>
+</body>
+</html>
