@@ -16,7 +16,7 @@ import { OWN_RUN_MARK } from "../logs/types.js";
  */
 export type Kind = "goal" | "open" | "decision" | "done";
 export type PlanItem = { id: string; repo_id: string; branch: string; kind: Kind; text: string; status: "active" | "closed" | "removed"; handoff_id: string | null; session: string | null; created_at: string; closed_at: string | null; closed_by: string | null; by_person: number };
-export type PlanStatus = { text: string; at: string; by_person: number };
+export type PlanStatus = { handoff_id?: string; text: string; at: string; by_person: number };
 export type Plan = { goal: PlanItem | null; status: PlanStatus | null; open: PlanItem[]; decisions: PlanItem[]; done: PlanItem[] };
 
 const now = () => new Date().toISOString();
@@ -284,7 +284,7 @@ async function rewriteNow(db: Client, repo: string, branch: string, runner: Runn
   await fold("open", plan.open, ops.next, 3);
   await fold("decision", plan.decisions, ops.decisions, 8);
   if (ops.goal && ops.goal.trim() !== plan.goal?.text && !plan.goal?.by_person) await addItem(db, repo, branch, "goal", ops.goal, from);
-  if (ops.status.trim() && !plan.status?.by_person) await setPlanStatus(db, repo, branch, ops.status, false);
+  if (ops.status.trim() && !plan.status?.by_person) await setPlanStatus(db, repo, branch, ops.status, false, note?.id);
   const seen = plan.done.map((d) => d.text);
   let added = 0;
   for (const t of ops.done ?? []) if (!seen.some((x) => sameItem(x, t))) { seen.push(t); await addItem(db, repo, branch, "done", t, from); added++; }
@@ -323,8 +323,8 @@ export async function tidyPlan(db: Client, repo: string, branch: string, runner:
 
 const statusKey = (repo: string, branch: string) => `plan_status:${repo}@${branch}`;
 /** Where things stand: a few sentences, replaced at each update unless you wrote it yourself. */
-export async function setPlanStatus(db: Client, repo: string, branch: string, text: string, byPerson: boolean) {
+export async function setPlanStatus(db: Client, repo: string, branch: string, text: string, byPerson: boolean, handoff_id?: string) {
   const t = text.trim().slice(0, 500);
   if (!t) { await db.execute({ sql: "DELETE FROM meta WHERE key=?", args: [statusKey(repo, branch)] }); return; }
-  await db.execute({ sql: "INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)", args: [statusKey(repo, branch), JSON.stringify({ text: t, at: now(), by_person: byPerson ? 1 : 0 })] });
+  await db.execute({ sql: "INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)", args: [statusKey(repo, branch), JSON.stringify({ text: t, at: now(), handoff_id, by_person: byPerson ? 1 : 0 })] });
 }

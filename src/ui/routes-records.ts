@@ -3,6 +3,7 @@ import { reviewAgentLesson } from "./review.js";
 import { uncheckedLessons } from "../store/agent-lessons.js";
 import { postedWorking } from "../plan/live.js";
 import { records } from "../store/records.js";
+import { plain, roleName } from "./board.js";
 import type { Handler } from "./server.js";
 
 // Keep the original attribution even after later edits and evidence.
@@ -23,10 +24,13 @@ export const routes: Record<string, Handler> = {
       for (const w of await postedWorking(db, id, null)) rows.push({ ...w, repo: id });
     return rows.sort((a, b) => b.at.localeCompare(a.at));
   },
-  "GET /api/records": (db, q) => {
+  "GET /api/records": async (db, q) => {
     const repo = q.get("repo");
     if (!repo) throw new Error("Choose a repo.");
-    return records(db, repo, q.get("branch") || null);
+    return (await records(db, repo, q.get("branch") || null)).map(r => ({
+      ...r, who: roleName(r.who), text: plain(r.text), why: plain(r.why),
+      quote: "quote" in r && r.quote ? plain(String(r.quote)) : null,
+    }));
   },
   "GET /api/lessons/added": async (db, q) => {
     const lessons = await uncheckedLessons(db, q.get("repo") || null);

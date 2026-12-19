@@ -10,7 +10,7 @@ import { askInThread, deleteThread, getThread, listThreads } from "../commands/a
 import { logFile, withLinks } from "../commands/source-links.js";
 import { homeData } from "../commands/home.js";
 import { adoptRepo } from "../repo/adopt.js";
-import { getPlan, planBranches, planFileOn, setPlanFile } from "../plan/plan.js";
+import { planBranches, planFileOn, setPlanFile } from "../plan/plan.js";
 import { currentBranch } from "../handoff/handoff.js";
 import { scanRunning, scanStalled, startAutoScan } from "../commands/auto.js";
 import { getDial, recordFeedback, setDial } from "../store/dial.js";
@@ -69,17 +69,21 @@ function whoAmI(): string {
   try { return userInfo().username; } catch { return ""; }
 }
 /** A branch's plan for the page, defaulting to the branch checked out in the repo's folder, plus the other branches with plans. */
-async function planView(db: Client, repo: string, branch: string | null) {
+async function planView(db: Client, repo: string, branch: string | null, detail: boolean) {
   const row = (await db.execute({ sql: "SELECT paths FROM repos WHERE id=?", args: [repo] })).rows[0];
   const root = row ? ((JSON.parse(String(row.paths)) as string[]).find((p) => existsSync(p)) ?? null) : null;
   const checkedOut = root ? currentBranch(root) : null;
   const b = branch || checkedOut || "main";
+  const { branchDetails } = await import("./branches.js");
+  const view = { branch: b, checkedOut, ...await branchDetails(db, repo, b), fileOn: await planFileOn(db, repo) };
+  // The read-only page doesn't need a Git merge check for every other branch.
+  if (detail) return view;
   const branches = await planBranches(db, repo, root);
   if (!branches.some((x) => x.name === b)) branches.unshift({ name: b, open: 0, merged: false });
   const { getHistory } = await import("../plan/history.js");
   const { postedWorking } = await import("../plan/live.js");
   const working = await postedWorking(db, repo, b).catch(() => []);
-  return { branch: b, checkedOut, branches, plan: await getPlan(db, repo, b), history: await getHistory(db, repo, b), fileOn: await planFileOn(db, repo), working };
+  return { ...view, branches, history: await getHistory(db, repo, b), working };
 }
 
 /** Whether AI steps are paused for lack of usage: what to say, until when, and the other client the engineer could switch to. */
@@ -96,19 +100,12 @@ export const routes: Record<string, Handler> = {
   "GET /api/board": async (db, q) => (await import("./board.js")).board(db, q.get("repo") || null),
   "GET /api/run": async (db, q) => (await import("./run.js")).runPage(db, q.get("id") || "", q.get("repo") || null),
   "POST /api/answers": async (db, _q, body) => (await import("../store/board.js")).answer(db, body),
-  "GET /api/branches": async (db, q) => {
-    const repo = q.get("repo");
-    return (
-      await db.execute({
-        sql: `SELECT repo_id,branch,max(at) at FROM (
-      SELECT repo_id,branch,created_at at FROM plan_items WHERE status!='removed'
-      UNION ALL SELECT repo_id,branch,at FROM plan_notes
-      UNION ALL SELECT repo_id,branch,created_at FROM handoffs
-    ) WHERE branch IS NOT NULL ${repo ? "AND repo_id=?" : ""} GROUP BY repo_id,branch ORDER BY at DESC`,
-        args: repo ? [repo] : [],
-      })
-    ).rows;
+  "GET /api/branches": async (db, q) => (await import("./branches.js")).branches(db, q.get("repo") || null),
+  "GET /api/worktrees": async (db, q) => {
+    const result = await (await import("./worktrees.js")).worktrees(db, q.get("repo") || null);
+    return q.get("clashes") === "1" ? { clashes: result.clashes } : result;
   },
+  "POST /api/merge-order": async (db, _q, body) => (await import("./worktrees.js")).mergeOrder(db, String(body.repo || ""), String(body.id || "")),
   "GET /api/recent": (db, q) => recentSessions(db, q.get("repo") || null),
   "POST /api/sessions/:id/wrong": (db, q, body) => correctSession(db, q.get("id")!, body),
   "GET /api/lesson": async (db, q) => {
@@ -275,7 +272,7 @@ export const routes: Record<string, Handler> = {
   },
   "GET /api/plan": async (db, q) => {
     const repo = q.get("repo"); if (!repo) throw new Error("Pick a repo to see its plan.");
-    return planView(db, repo, q.get("branch"));
+    return planView(db, repo, q.get("branch"), q.has("detail"));
   },
   // The plan is kept by agents (plan_note) and muninn's rewrite; the engineer reads it here but doesn't edit it.
   "POST /api/plan": async () => { throw new Error("Agents keep this plan. To change it, tell an agent."); },

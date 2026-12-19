@@ -771,17 +771,6 @@ function settings() {
   );
 }
 
-const money = (n) =>
-  n == null ? "Can't tell the cost yet. No price recorded." : "About $" + n.toFixed(2) + " at API prices";
-const runRows = (runs) =>
-  join(runs, (r) =>
-    row(
-      esc(r.sessions[0]?.title || r.roles.join(", ")) + " · " + short(r.repo_id),
-      esc(r.sessions[0]?.branch) + " · " + count(r.sessions.length, "session") + " · " + money(r.cost_usd),
-      date(r.started_at, true),
-      path("run", r.id),
-    ),
-  );
 const clock = at => new Date(at).toLocaleTimeString("en-GB", { hour:"2-digit", minute:"2-digit" });
 const duration = (start, end = Date.now()) => {
   const ms = Math.max(0, new Date(end) - new Date(start));
@@ -869,7 +858,7 @@ function agents() {
   const b = data.board;
   return head("Agents","Who is working now and in the last day, across repos. What needs you comes first.") +
     (b.waiting.length ? sec("Waiting for you · " + count(b.waiting.length,"agent"),join(b.waiting,a => answerCard(a))) : "") +
-    (!b.hasRuns && !b.agents.length && !b.tasks.length ?
+    '<div id="clashes">' + warnings() + '</div>' + (!b.hasRuns && !b.agents.length && !b.tasks.length ?
       '<section class="th-empty"><div class="th-empty__text"><h2>No runs yet.</h2><p>A run shows here when an agent starts in a repo muninn reads. Teams of agents that start each other show as one run, with lines between them.</p><p>See which repos muninn reads</p><code>muninn ui --repos</code></div></section>' : "") +
     '<div id="board-body">' + boardBody(b) + '</div>' +
     sec("Last day",join(b.last,r => row(when(r.start) + " · " + short(r.repo) + " · " + esc(r.branch || "Branch not recorded") + " · " + esc(r.roles.join(", ")), "", duration(r.start,r.end),path("run",r.id))) || "No runs finished in the last day.");
@@ -921,72 +910,94 @@ function run() {
     sec("What agents asked muninn",askRows(r.asks)) +
     sec("Decisions on this branch",records(decisions) || "No decisions recorded during this run.");
 }
+const sentOrders = new Set();
+function warnings() {
+  const all = data.worktrees?.clashes || [];
+  // Two show; the rest fold, so a busy repo doesn't push the page down.
+  const one = c => {
+    const first = esc(c.first), second = esc(c.second);
+    const status = c.firstDirty ? "Neither change is committed." : c.secondDirty
+      ? `The ${first}'s change is committed, the ${second}'s isn't.` : "Both changes are committed.";
+    return `<section class="sn-warning"><div class="th-soft">${short(c.repo)} · ${esc(c.branch)}</div>
+      <b>The ${first} and the ${second} both changed <span class="sn-code">${esc(c.file)}</span>${c.count > 1 ? " and " + count(c.count - 1,"other file") : ""}.</b>
+      <p>${status} Merging both may clash.</p><div role="status">${sentOrders.has(c.id) || c.sent
+        ? `Sent. The coordinator will merge the ${first}'s change, then the ${second}'s.`
+        : c.branch ? btn("merge-order",`Ask the coordinator to merge the ${first}'s first`,"outline",c.id)
+        : "Can't record a decision because neither worktree has a branch."}</div></section>`;
+  };
+  return join(all.slice(0, 2), one) + (all.length > 2 ? `<details class="sn-fold"><summary>Show ${all.length - 2} more ${all.length === 3 ? "clash" : "clashes"}</summary>${join(all.slice(2), one)}</details>` : "");
+}
+// Column widths from the design (screens/Branches.dc.html), so long paths wrap instead of squeezing a column.
+const table = (columns, body, widths = []) => `<div class="sn-scroll"><table class="sn-table sn-table--fixed"><thead><tr>${join(columns,(c,i) => `<th scope="col"${widths[i] ? ` style="width:${widths[i]}%"` : ""}>${c}</th>`)}</tr></thead><tbody>${body}</tbody></table></div>`;
+// A linked worktree named like its repo's own folder (Codex makes <task>/<repo>) is named with its parent too.
+const folder = t => {
+  const parts = t.path.split("/"), name = parts.at(-1);
+  return esc(!t.main && t.checkout && name === t.checkout.split("/").at(-1) ? parts.slice(-2).join("/") : name);
+};
+function changed(t) {
+  const changes = [];
+  if (t.committed == null) changes.push("Git couldn't compare commits.");
+  else if (t.committed.length) changes.push(count(t.committed.length,"file") + " changed, committed");
+  if (t.uncommitted == null) changes.push("Git couldn't read uncommitted changes.");
+  else if (t.uncommitted.length) changes.push(count(t.uncommitted.length,"file") + " changed, not committed");
+  return changes.join("<br>") || "None";
+}
+function worktreeTable(trees) {
+  const mainOnly = trees.every(t => t.base === "main");
+  const rows = join(trees,t => {
+    // Name a file only when it's a clash: both worktrees changed it since they split.
+    const clash = (data.worktrees?.clashes || []).find(c => c.paths?.includes(t.path));
+    const file = clash?.file, other = clash && trees.find(x => x.path === clash.paths.find(p => p !== t.path));
+    return `<tr><td><span class="sn-wt" title="${esc(t.path)}">${t.main ? "Main checkout" : folder(t)}</span><div class="th-soft">${short(t.repo)}</div></td>
+      <td><span class="sn-code">${t.branch ? esc(t.branch) : "No branch, at " + esc(t.head)}</span>${t.off ? '<div class="th-soft">off ' + esc(t.off) + '</div>' : ""}</td>
+      <td>${t.agent ? esc(t.agent.role) + " " + agentTool(t.agent.tool) : "No agent activity recorded in the last 24 hours"}</td>
+      <td>${changed(t)}${other ? `<div class="th-soft">${esc(file)} also changed in ${folder(other)}</div>` : ""}</td>
+      <td>${t.behind == null ? "Git couldn't compare the branches." : count(t.behind,"commit") + (mainOnly ? "" : " behind " + esc(t.base))}</td></tr>`;
+  });
+  return sec("Worktrees · " + trees.filter(t => !t.main).length + ", plus main checkouts",
+    table(["Worktree","Branch","Agent","Changes",mainOnly ? "Behind main" : "Behind default branch"],rows,[22,20,18,22,18]) +
+    ((left, show) => join(left.slice(0, 2), show) + (left.length > 2 ? `<details class="sn-fold"><summary>Show ${left.length - 2} more leftover ${left.length === 3 ? "worktree" : "worktrees"}</summary>${join(left.slice(2), show)}</details>` : ""))(trees.filter(t => t.command), t => {
+      const left = [t.uncommitted?.length && count(t.uncommitted.length,"uncommitted file"), t.ahead && count(t.ahead,"commit") + " outside " + esc(t.base)].filter(Boolean);
+      return `<section class="sn-warning"><b>${folder(t)} was left with ${left.join(" and ")}.</b>
+        <p>No agent activity was recorded here in the last 24 hours. ${t.behind ? "It is " + count(t.behind,"commit") + " behind " + esc(t.base) + ". " : ""}Check whether the changes are still needed before removing the worktree.${t.uncommitted?.length ? " Git refuses to remove a worktree with uncommitted changes." : ""}</p>
+        <p class="sn-code">${esc(t.command)}</p>${btn("copy","Copy the command","outline",t.command)}</section>`;
+    }), "Where each agent works. Lessons for a repo reach all its worktrees.");
+}
 function branches() {
   const p = data.plan;
-  if (!p)
-    return (
-      head("Branches", "The plans agents keep for each branch. Only agents change them.") +
-      (join(data.branches, (b) =>
-        row(esc(b.branch), short(b.repo_id), date(b.at, true), path("branches", b.repo_id, b.branch)),
-      ) || "<p>No plans yet. Agents add notes as they work.</p>")
-    );
-  const x = p.plan,
-    handoff = data.handoffs.find((h) => h.branch === p.branch);
-  return (
-    "<p>" +
-    link("branches", "‹ Branches") +
-    "</p>" +
-    head(
-      esc(p.branch) + " · " + short(id),
-      "Only agents change this plan. To change it, tell an agent.",
-      `<select aria-label="Branch" data-control="branch">${options(Object.fromEntries(p.branches.map((b) => [b.name, b.name + (b.merged ? " (merged)" : "")])), p.branch)}</select>`,
-    ) +
-    (handoff
-      ? sec(
-          "Where the last session left off",
-          '<div class="answer">' + esc(handoff.text) + "</div>",
-          mark(handoff.tool) + " · " + date(handoff.created_at, true),
-        )
-      : "") +
-    sec("Goal", esc(x.goal?.text || "No goal yet.")) +
-    sec("Where it stands", esc(x.status?.text || "No update yet.") + working(p.working)) +
-    sec("Next", join(x.open, (o) => row(esc(o.text), "", date(o.created_at))) || "No open tasks.") +
-    sec(
-      "Decisions on this branch",
-      join(data.records, r => row(
-        tag(r.kind === "decision" ? word("decision") : esc(r.kind), "soft") + " " + esc(r.text),
-        esc(r.why) + (r.quote ? "<br><q>" + esc(r.quote) + "</q>" : ""),
-        byline(r.who, r),
-      )) || `<p class="sn-row__sub">No decisions recorded in the last 7 days. Agents record them here with muninn's record tool.</p>`,
-    ) +
-    (p.history.decisions.length ? sec(
-      "Decisions in the plan",
-      join(p.history.decisions, (d) => row(esc(d.what), esc(d.why), date(d.at))),
-    ) : "") +
-    sec(
-      "Done",
-      join(p.history.outcomes, (o) => row(esc(o.title), esc(o.result), date(o.at))) +
-        join(p.history.ungrouped, (o) => row(esc(o.text), "", date(o.at))) || "No completed work recorded.",
-    ) +
-    sec(
-      "Runs on this branch",
-      runRows(data.runs.filter((r) => r.sessions.some((s) => s.branch === p.branch))) || "No runs recorded.",
-    ) +
-    sec(
-      "Pull request",
-      data.pr
-        ? '<div class="answer">' +
-            esc(data.pr.text) +
-            "</div>" +
-            btn("copy", "Copy the reason", "outline", data.pr.text)
-        : btn("pr", "Write the reason for this pull request"),
-    ) +
-    sec(
-      "Plan file",
-      p.fileOn ? "muninn writes this plan to PLAN.md." : "This plan stays in muninn.",
-      btn("file", p.fileOn ? "Stop writing PLAN.md" : "Write PLAN.md"),
-    )
-  );
+  if (!p) {
+    const trees = data.worktrees?.trees || [];
+    const rows = join(data.branches,b => {
+      const n = trees.filter(t => t.repo === b.repo_id && t.off === b.branch).length;
+      return `<tr><td>${link(path("branches",b.repo_id,b.branch),'<span class="sn-code">' + esc(b.branch) + '</span>')}
+        <div class="th-soft">${short(b.repo_id)}${n ? " · " + count(n,"worktree") + " off this branch" : ""}</div></td>
+        <td>${esc(b.goal || "No goal recorded yet.")}</td><td>${b.note_at ? ([esc(b.who),agentTool(b.tool)].filter(Boolean).join(" ") || "Author not recorded") + " · " + when(b.note_at) + '<div class="th-soft">' + esc(b.text) + '</div>' : "No note recorded yet."}</td></tr>`;
+    });
+    return head("Branches","The plans agents keep for each branch. Only agents change them.") +
+      (rows ? '<div class="sn-sec">' + table(["Branch","Goal","Last note"],rows,[26,44,30]) + '</div>' :
+        '<section class="th-empty"><div class="th-empty__text"><h2>No branch plans yet.</h2><p>A plan starts when an agent leaves its first note on a branch.</p></div></section>') +
+      warnings() + (!data.worktrees ? '<div id="reading-worktrees" class="sn-skel" aria-busy="true" aria-label="Reading worktrees"></div>' : trees.length ? worktreeTable(trees) : "");
+  }
+  const x = p.plan;
+  const by = i => `<span class="sn-by">${[esc(i.who),agentTool(i.tool)].filter(Boolean).join(" ") || "Author not recorded"} · ${date(i.at || i.created_at,true)}</span>`;
+  const list = (items,empty) => items.length ? "<ul>" + join(items,i => `<li>${esc(i.text)} ${by(i)}</li>`) + "</ul>" : "<p>" + empty + "</p>";
+  const updates = [...(x.status ? [x.status] : p.handoff ? [p.handoff] : []), ...p.notes].sort((a,b) => b.at.localeCompare(a.at));
+  return link("branches","‹ Branches") +
+    head(esc(p.branch) + " · " + short(id),"Only agents change this plan. To change it, tell an agent.") +
+    `<div class="sn-cols sn-branch"><article class="sn-plan">
+      <h3>Goal</h3><p>${x.goal ? esc(x.goal.text) + " " + by(x.goal) : "No goal recorded yet."}</p>
+      <h3>Where it stands</h3>${list(updates,"No update recorded yet.")}
+      <h3>Next</h3>${list(x.open,"No open tasks.")}
+      <h3>Decisions</h3>${list(x.decisions,"No decisions in the plan yet.")}
+    </article><aside>` +
+    sec("Runs on this branch",((runRow) => join(p.runs.slice(0, 8),runRow) +
+      (p.runs.length > 8 ? `<details class="sn-fold"><summary>Show ${count(p.runs.length - 8,"earlier run")}</summary>${join(p.runs.slice(8),runRow)}</details>` : ""))(r => row((r.going ? "Now" : when(r.start)) + " · " +
+      duration(r.start,r.going ? Date.now() : r.end) + (r.going ? " so far" : ""),count(r.agents,"agent"),"",path("run",r.id))) || "No runs recorded.") +
+    sec("Decisions on this branch",join(data.records,r => row(
+      tag(r.kind === "decision" ? word("decision") : esc(r.kind),"soft") + " " + esc(r.text),
+      esc(r.why) + (r.quote ? "<br><q>" + esc(r.quote) + "</q>" : ""),by(r)
+    )) || "No decisions recorded in the last 7 days.") +
+    sec("In the repo",p.fileOn ? "muninn also writes this plan to PLAN.md on the branch." : "This plan stays in muninn.") + "</aside></div>";
 }
 function ask() {
   return (
@@ -1073,10 +1084,8 @@ async function load() {
   if (["home", "lessons", "lesson"].includes(page)) requests.impact = api("impact");
   if (page === "run") requests.run = api("run", {id});
   if (page === "branches" && id) {
-    requests.plan = api("plan", { repo: id, branch: part || "" });
-    requests.records = requests.plan.then(p => api("records", { repo: id, branch: p.branch })).catch(() => []);
-    requests.handoffs = api("handoffs", { repo: id });
-    requests.pr = api("pr-why", { repo: id, branch: part }).catch(() => null);
+    requests.plan = api("plan", { repo: id, branch: part || "", detail: 1 });
+    requests.records = requests.plan.then(p => api("records", { repo: id, branch: p.branch }));
   }
   if (page === "home") requests.recent = api("recent");
   if (page === "lessons") {
@@ -1084,9 +1093,9 @@ async function load() {
     requests.applied = api("proposals", { all: 1 });
   }
   if (page === "lesson") requests.lesson = api("lesson", { id });
-  if (page === "branches" && !id) requests.branches = api("branches");
-  if (page === "branches" && id)
-    requests.runs = api("runs", { repo: page === "branches" ? id : repo, all: 1, limit: 100 });
+  if (page === "branches" && !id) {
+    requests.branches = api("branches");
+  }
   if (page === "ask") {
     requests.threads = api("threads");
     if (id) requests.thread = api("thread", { id });
@@ -1112,10 +1121,29 @@ async function load() {
   if (page === "review") await drawReview();
   else main.innerHTML = views[page]();
   mountCorrections();
+  if (page === "agents" || (page === "branches" && !id)) refreshWorktrees(token).catch(e => {
+    if (token !== epoch) return;
+    $("#reading-worktrees")?.remove();
+    error(e);
+  });
   if (page === "ask") $("form input").focus({ preventScroll: true });
   scrollTo(0, 0);
 }
+async function refreshWorktrees(token) {
+  const result = await api("worktrees", { clashes: page === "agents" ? 1 : 0 });
+  if (token !== epoch) return;
+  data.worktrees = result;
+  if (page === "agents") $("#clashes").innerHTML = warnings();
+  else main.innerHTML = branches();
+}
 async function act(k, v, el) {
+  if (k === "merge-order") {
+    const c = data.worktrees.clashes.find(c => c.id === v);
+    await post("merge-order",{repo:c.repo,id:v});
+    sentOrders.add(v);
+    el.parentElement.textContent = "Sent. The coordinator will merge the " + c.first + "'s change, then the " + c.second + "'s.";
+    return;
+  }
   if (["k", "d", "e", "s", "→"].includes(k)) return v ? chooseAdded(k, v) : choose(k);
   if (k === "undo") return undo();
   if (k === "copy") {
@@ -1203,8 +1231,6 @@ async function act(k, v, el) {
     }
     await post("decide", { action: "save", id, text, route: how, keywords, budget: true });
   }
-  if (k === "pr") await post("pr-why", { repo: id, branch: data.plan.branch });
-  if (k === "file") await post("plan-file", { repo: id, on: !data.plan.fileOn });
   if (k === "toggle") await post("decide", { id, budget: true, action: data.lesson.off ? "on" : "off" });
   if (k === "unapply" && confirm("Put the file back the way it was?"))
     await post("proposals", { action: "undo", id: v });
@@ -1266,7 +1292,6 @@ document.onchange = (e) => {
     if (location.hash === "#" + next) load().catch(error);
     else location.hash = next;
   }
-  if (k === "branch") location.hash = path("branches", id, v);
   if (k === "dial") perform(() => post("dial", { repo, dial: v }).then(load));
 };
 document.onsubmit = (e) => {
@@ -1321,6 +1346,7 @@ setInterval(async () => {
       }
       return;
     }
+    if (page === "agents") await refreshWorktrees(token);
     const [working, scan, added] = await Promise.all([api(data.board ? "board" : "working"), api("scan"), api("lessons/added")]);
     if (token === epoch && JSON.stringify([working, scan, added]) !== JSON.stringify([data.board || data.working, data.scan, data.added]))
       await load();

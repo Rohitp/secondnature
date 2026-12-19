@@ -367,3 +367,13 @@ details.sn-word>span{position:static;width:auto}
 .sn-step>div{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;justify-content:space-between}
 .sn-step [data-wrong]:has(form),.sn-step [data-wrong]:has(.sn-toast){flex-basis:100%}
 .sn-step__text{flex:1 1 320px;min-width:0}
+
+.sn-warning{margin-top:16px;padding:16px;background:var(--amber-tint);border-top:2px solid var(--ink);overflow-wrap:anywhere}
+.sn-warning p{margin:6px 0 12px}
+.sn-branch{display:flex;flex-wrap:wrap;gap:32px;align-items:flex-start;overflow-wrap:anywhere}
+.sn-branch article{flex:999 1 520px;min-width:0}
+.sn-branch aside{flex:1 1 280px;min-width:0}
+.sn-branch aside .sn-sec:first-child{margin-top:22px}
+.sn-scroll .sn-table:has(th:nth-child(5)){min-width:820px}
+.sn-table--fixed{table-layout:fixed;min-width:760px}
+.sn-scroll .sn-table--fixed:has(th:nth-child(5)){min-width:820px}
