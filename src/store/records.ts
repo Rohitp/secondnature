@@ -11,13 +11,18 @@ const recordInput = z.object({
 });
 
 export async function record(db: Client, repo: string, branch: string, input: unknown, tool: string, session: string | null) {
+  const { scope } = await insertRecord(db, repo, branch, input, tool, session);
+  return scope === "repo" ? "Recorded for every branch in this repo." : `Recorded on ${branch}.`;
+}
+
+export async function insertRecord(db: Pick<Client, "execute">, repo: string, branch: string, input: unknown, tool: string, session: string | null) {
   const r = recordInput.parse(input);
   const id = randomUUID();
   await db.execute({ sql: `INSERT INTO records
     (id,repo_id,branch,kind,text,why,quote,who,tool,session,applies_to_roles,scope,created_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, args: [id, repo, branch, r.kind, r.text, r.why, r.quote ?? null, r.who,
     tool, session, r.roles?.length ? JSON.stringify(r.roles) : null, r.scope, new Date().toISOString()] });
-  return r.scope === "repo" ? "Recorded for every branch in this repo." : `Recorded on ${branch}.`;
+  return { id, scope: r.scope };
 }
 
 export async function records(db: Client, repo: string, branch: string | null, start?: { role: string | null }) {

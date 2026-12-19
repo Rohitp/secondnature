@@ -1,3 +1,4 @@
+import { correctSession, recentSessions } from "./sessions.js";
 import { agentSource, routes as recordRoutes } from "./routes-records.js";
 import type { Client } from "@libsql/client";
 import { execFileSync, spawn } from "node:child_process";
@@ -59,7 +60,7 @@ async function lessonDetail(db: Client, id: string) {
   const toldTools=(await db.execute({sql:"SELECT DISTINCT tool FROM deliveries WHERE lesson_id=? AND outcome='sent'",args:[id]})).rows.map(r=>r.tool);
   const keptAt=(await db.execute({sql:"SELECT min(changed_at) at FROM lesson_versions WHERE lesson_id=? AND json_extract(snapshot,'$.status')='live'",args:[id]})).rows[0]?.at;
   const pendingEdit = !!(await db.execute({sql:"SELECT 1 FROM lesson_edits WHERE lesson_id=? AND status='waiting'", args:[id]})).rows.length;
-  return { ...l, toldTools, keptAt, pendingEdit, missing, worth: worthSentence(l as any, defaultRoute(l).route), preference: isPreference(l), defaults: defaultRoute(l), repo_short: shortRepo(l.repo_id), origin, evidence, triggers, suggested, similar: sim ? { id: sim.lesson.id, text: sim.lesson.text, plain: sim.lesson.plain, status: sim.lesson.status, score: sim.score, scope: sim.lesson.scope, repo_short: shortRepo(sim.lesson.repo_id), role: sim.lesson.role } : null };
+  return { ...l, youSaidThis: l.signal === "engineer_correction", toldTools, keptAt, pendingEdit, missing, worth: worthSentence(l as any, defaultRoute(l).route), preference: isPreference(l), defaults: defaultRoute(l), repo_short: shortRepo(l.repo_id), origin, evidence, triggers, suggested, similar: sim ? { id: sim.lesson.id, text: sim.lesson.text, plain: sim.lesson.plain, status: sim.lesson.status, score: sim.score, scope: sim.lesson.scope, repo_short: shortRepo(sim.lesson.repo_id), role: sim.lesson.role } : null };
 }
 
 /** Your first name for the sidebar: git's user.name, else your login on this Mac. */
@@ -90,7 +91,7 @@ function aiState() {
   const other = o.provider === "claude" ? "codex" : "claude";
   return { provider: o.provider, kind: o.kind ?? "usage", words: aiOutWords(o), reason: o.reason, since: o.at, until: o.until, other: findClient(other) ? other : null };
 }
-const routes: Record<string, Handler> = {
+export const routes: Record<string, Handler> = {
   ...recordRoutes,
   "GET /api/branches": async (db, q) => {
     const repo = q.get("repo");
@@ -105,25 +106,8 @@ const routes: Record<string, Handler> = {
       })
     ).rows;
   },
-  "GET /api/recent": async (db, q) => {
-    const { listRuns } = await import("../workflow/runs.js");
-    const runs = await listRuns(db, { repo: q.get("repo") || null, teamOnly: false, limit: 30 });
-    const recent = runs
-      .flatMap((r) => r.sessions.map((s) => ({ ...s, repo: r.repo_id, run: r.id })))
-      .sort((a, b) => b.ended_at.localeCompare(a.ended_at))
-      .slice(0, 3);
-    return Promise.all(
-      recent.map(async (s) => ({
-        ...s,
-        told: (
-          await db.execute({
-            sql: "SELECT count(DISTINCT lesson_id) n FROM deliveries WHERE session=? AND outcome='sent'",
-            args: [s.id],
-          })
-        ).rows[0]!.n,
-      })),
-    );
-  },
+  "GET /api/recent": (db, q) => recentSessions(db, q.get("repo") || null),
+  "POST /api/sessions/:id/wrong": (db, q, body) => correctSession(db, q.get("id")!, body),
   "GET /api/lesson": async (db, q) => {
     const id = q.get("id") || "";
     const l = await lessonDetail(db, id);
@@ -180,21 +164,26 @@ const routes: Record<string, Handler> = {
     const status = q.get("status") || "proposed";
     // Kept lessons for every repo are told here too, wherever they were learned, so they're listed here.
     const rows = await listLessons(db, { repo, status, withAllRepos: status === "live" });
-    if (q.get("batch") === "1")
-      rows.sort((a, b) => b.sessions - a.sessions || (Number(b.wasted_tokens) || 0) - (Number(a.wasted_tokens) || 0));
+    const corrections = rows.filter(l => status === "proposed" && l.signal === "engineer_correction");
+    const others = rows.filter(l => status !== "proposed" || l.signal !== "engineer_correction");
+    const batch = q.get("batch") === "1";
+    const limit = batch ? 5 : q.get("all") === "1" ? Infinity : 200;
+    if (batch)
+      others.sort((a, b) => b.sessions - a.sessions || (Number(b.wasted_tokens) || 0) - (Number(a.wasted_tokens) || 0));
     const out = [];
+    for (const l of corrections.slice(0, limit)) out.push(await lessonDetail(db, l.id));
     // Waiting for review also holds new wording for kept lessons: the lesson, with the edit as a before and after.
     if (status === "proposed")
       for (const e of await waitingEdits(db, repo)) {
+        if (out.length >= limit) break;
         const l = await lessonDetail(db, e.lesson_id);
         if (l)
           out.push({
-            ...l,
+            ...l, youSaidThis: false,
             edit: { id: e.id, before: e.before, after: e.text, why: e.why, quotes: e.quotes, at: e.updated_at },
           });
       }
-    const limit = q.get("batch") === "1" ? Math.max(0, 5 - out.length) : q.get("all") === "1" ? rows.length : 200;
-    for (const l of rows.slice(0, limit)) out.push(await lessonDetail(db, l.id));
+    for (const l of others.slice(0, limit - out.length)) out.push(await lessonDetail(db, l.id));
     return out;
   },
   "GET /api/keywords": async (db, q) => keywordsInUse(db, q.get("repo") || null),
@@ -389,16 +378,20 @@ const routes: Record<string, Handler> = {
     const DAYS = 14; const since = new Date(Date.now() - DAYS * 86_400_000).toISOString().slice(0, 10);
     const inRepo = repo ? "AND (l.repo_id=? OR l.scope='global')" : "";
     const args = repo ? [since, repo] : [since];
+    const unchecked = Number((await db.execute({
+      sql: `SELECT count(*) n FROM lessons l WHERE status='live' AND added_by='agent' AND checked_at IS NULL ${inRepo}`,
+      args: repo ? [repo] : [],
+    })).rows[0]!.n);
     // Sessions a problem turned up in, per day: problems a kept lesson covers, and the rest.
-    const ev = (await db.execute({ sql: `SELECT substr(e.seen_at,1,10) day, l.status='live' kept, count(DISTINCT e.session||e.lesson_id) n FROM evidence e JOIN lessons l ON l.id=e.lesson_id WHERE substr(e.seen_at,1,10)>=? ${inRepo} AND l.status IN ('live','proposed','retired') GROUP BY 1,2`, args })).rows;
-    const keptOn = (await db.execute({ sql: `SELECT substr(coalesce(l.reviewed_at,l.created_at),1,10) day, count(*) n FROM lessons l WHERE l.status='live' AND substr(coalesce(l.reviewed_at,l.created_at),1,10)>=? ${inRepo} GROUP BY 1`, args })).rows;
+    const ev = (await db.execute({ sql: `SELECT substr(e.seen_at,1,10) day, l.status='live' AND (l.added_by IS NOT 'agent' OR l.checked_at IS NOT NULL) kept, count(DISTINCT e.session||e.lesson_id) n FROM evidence e JOIN lessons l ON l.id=e.lesson_id WHERE substr(e.seen_at,1,10)>=? ${inRepo} AND l.status IN ('live','proposed','retired') GROUP BY 1,2`, args })).rows;
+    const keptOn = (await db.execute({ sql: `SELECT substr(coalesce(l.reviewed_at,l.created_at),1,10) day, count(*) n FROM lessons l WHERE l.status='live' AND (l.added_by IS NOT 'agent' OR l.checked_at IS NOT NULL) AND substr(coalesce(l.reviewed_at,l.created_at),1,10)>=? ${inRepo} GROUP BY 1`, args })).rows;
     const days = [...Array(DAYS)].map((_, i) => new Date(Date.now() - (DAYS - 1 - i) * 86_400_000).toISOString().slice(0, 10)).map((day) => ({
       day,
       covered: Number(ev.find((r) => r.day === day && Number(r.kept))?.n ?? 0),
       other: Number(ev.find((r) => r.day === day && !Number(r.kept))?.n ?? 0),
       kept: Number(keptOn.find((r) => r.day === day)?.n ?? 0),
     }));
-    return { headline: headline(proof), minSessions: PROOF_MIN_SESSIONS, counts: proof.counts, lessons: proof.lessons.map(({ id, text, keptAt, before, after, sent, sentSessions, sessionsSince, outcome, verdict, stale, fix }) => ({ id, text, keptAt, before, after, sent, sentSessions, sessionsSince, outcome, verdict, stale, fix })), fixes: proof.report.fixes, days };
+    return { unchecked, headline: headline(proof), minSessions: PROOF_MIN_SESSIONS, counts: proof.counts, lessons: proof.lessons.map(({ id, text, keptAt, before, after, sent, sentSessions, sessionsSince, outcome, verdict, stale, fix }) => ({ id, text, keptAt, before, after, sent, sentSessions, sessionsSince, outcome, verdict, stale, fix })), fixes: proof.report.fixes, days };
   },
   // "Make a page to send someone": the same one-page report as muninn report --page, shown in Finder.
   "POST /api/proof-page": async (db, _q, b) => {
@@ -673,10 +666,12 @@ async function serveNow(args: string[], want: number) {
     }
     const lesson = url.pathname.match(/^\/api\/lessons\/([a-f0-9-]+)\/(check|remove|edit)$/i);
     if (lesson) url.searchParams.set("id", lesson[1]!);
-    const path = lesson ? `/api/lessons/:id/${lesson[2]}` : url.pathname;
+    const wrong = url.pathname.match(/^\/api\/sessions\/([^/]+)\/wrong$/);
+    const path = wrong ? "/api/sessions/:id/wrong" : lesson ? `/api/lessons/:id/${lesson[2]}` : url.pathname;
     const h = routes[`${req.method} ${path}`];
     if (!h) return send(404, { error: "Not found." });
     try {
+      if (wrong) url.searchParams.set("id", decodeURIComponent(wrong[1]!));
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       send(200, await h(db, url.searchParams, body));
     } catch (e) { send(400, { error: e instanceof Error ? e.message : String(e) }); }

@@ -110,35 +110,39 @@ async function chooseRoute(db: Client, rl: Interface, l: Lesson, explained: { do
 export async function review(db: Client, repo: string | null, lessons?: Lesson[]) {
   const all = lessons ?? (await listLessons(db, { repo, status: "proposed" }));
   const shown = pickToShow(all, settings().shownPerRun);
-  // New wording for kept lessons, from later sessions: shown first, as a before and after.
+  const corrections = shown.filter(l => l.signal === "engineer_correction");
+  const others = shown.filter(l => l.signal !== "engineer_correction");
+  // Direct corrections come before suggested edits and other suggestions.
   const edits = lessons ? [] : await waitingEdits(db, repo);
   const { uncheckedLessons, reviewAdded } = await import("../store/agent-lessons.js");
   const added = lessons ? [] : await uncheckedLessons(db, repo);
   const heading = "added by an agent — keep, edit or remove";
   if (!shown.length && !edits.length && !added.length) { console.log("No lessons waiting for review."); return; }
   if (!process.stdin.isTTY) {
+    for (const l of corrections) console.log(`- [You said this] ${l.text}`);
     if (edits.length) { console.log(`${edits.length} edit(s) to kept lessons waiting:`); for (const e of edits) console.log(`- now:   ${e.before}\n  after: ${e.text}`); }
-    if (shown.length) { console.log(`${all.length} lessons waiting. Not a terminal, so nothing changes. Top ${shown.length}:`); for (const l of shown) console.log(`- [${l.signal}] ${l.text}`); }
+    if (others.length) { console.log(`${all.length} lessons waiting. Not a terminal, so nothing changes. Top ${shown.length}:`); for (const l of others) console.log(`- [${l.signal}] ${l.text}`); }
     if (added.length) { console.log(heading); for (const l of added) console.log(`- [${l.id.slice(0, 8)}] ${l.text}`); }
     return;
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  for (const e of edits) {
+  const reviewEdit = async (e: typeof edits[number]) => {
     console.log(`\nEdit to a kept lesson (${e.lesson_id.slice(0, 8)}):\n  Now:   ${e.before}\n  After: ${e.text}`);
     if (e.why) console.log(`  Why: ${e.why}`);
     for (const q of e.quotes.slice(-3)) console.log(`  ${q.tool}: ${q.quote}`);
     const a = (await rl.question("  (a)pply, (k)eep the old wording, (l)ater? ")).trim().toLowerCase();
     if (a.startsWith("a")) { await applyEdit(db, e.id); console.log("  Applied."); }
     else if (a.startsWith("k")) { await dismissEdit(db, e.id); console.log("  Kept the old wording."); }
-  }
+  };
   const explained = { done: false };
   let i = 0;
-  for (const first of shown) {
+  for (const first of [...corrections, ...edits, ...others]) {
+    if ("lesson_id" in first) { await reviewEdit(first); continue; }
     i++;
     const l = await getLesson(db, first.id);
     if (!l || l.status !== "proposed") continue;
     const ev = await db.execute({ sql: "SELECT tool,quote FROM evidence WHERE lesson_id=? LIMIT 3", args: [l.id] });
-    console.log(`\n[${i}/${shown.length}] ${l.kind === "note" ? "NOTE: " : ""}${l.text}\n  ${l.added_by === "agent" ? `Suggested by ${l.agent_name} for ${l.scope === "global" ? "every repo" : "this repo"}` : `${l.signal === "explained" ? "you explained this" : l.signal}, ${l.sessions} session(s)`}`);
+    console.log(`\n[${i}/${shown.length}] ${l.kind === "note" ? "NOTE: " : ""}${l.text}\n  ${l.added_by === "agent" ? `Suggested by ${l.agent_name} for ${l.scope === "global" ? "every repo" : "this repo"}` : `${l.signal === "engineer_correction" ? "You said this" : l.signal === "explained" ? "you explained this" : l.signal}, ${l.sessions} session(s)`}`);
     if (l.why) console.log(`  Why: ${l.why}`);
     for (const e of ev.rows) console.log(`  ${e.tool}: ${e.quote}`);
     await markShown(db, l.id);

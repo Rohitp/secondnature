@@ -44,7 +44,8 @@ export async function listLessons(db: Client, f: { repo?: string | null; status?
   const where: string[] = []; const args: string[] = [];
   if (f.repo) { where.push(f.withAllRepos ? "(repo_id=? OR scope='global')" : "repo_id=?"); args.push(f.repo); }
   if (f.status) { where.push("status=?"); args.push(f.status); }
-  const r = await db.execute({ sql: `SELECT ${COLS} FROM lessons ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY sessions DESC, last_seen DESC`, args });
+  const priority = f.status === "proposed" ? "CASE WHEN signal='engineer_correction' THEN rowid ELSE 0 END DESC," : "";
+  const r = await db.execute({ sql: `SELECT ${COLS} FROM lessons ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${priority} sessions DESC, last_seen DESC`, args });
   return r.rows as unknown as Lesson[];
 }
 /** A repo's lessons with their vectors. With `withGlobal`, also the kept lessons told in every repo, wherever they were learned. */
