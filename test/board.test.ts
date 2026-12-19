@@ -39,7 +39,7 @@ it("upgrades a populated version 32 database without losing notes",async () => {
   db.close();
   db = await openDb();
   expect((await db.execute("SELECT * FROM plan_notes")).rows[0]).toMatchObject({text:"Still here",session:null,options:null});
-  expect((await db.execute("SELECT value FROM meta WHERE key='schema_version'")).rows[0]?.value).toBe("34");
+  expect((await db.execute("SELECT value FROM meta WHERE key='schema_version'")).rows[0]?.value).toBe("35");
 });
 
 it.each(["PostToolUse","UserPromptSubmit","SessionStart"])("delivers once on %s and clears waiting",async hook_event_name => {
@@ -164,4 +164,69 @@ it("hooks skip answer lookups when nothing is queued", async () => {
   const n = await note("s");
   await send(n.at);
   expect(await hasPendingAnswers(db)).toBe(true);
+});
+
+it("counts completed work since local midnight, including replaced notes, once per finished item", async () => {
+  const noon = new Date(2026,5,2,12).getTime();
+  const midnight = new Date(noon).setHours(0,0,0,0);
+  const at = (ms:number) => new Date(midnight+ms).toISOString();
+  const clock = vi.spyOn(Date,"now").mockReturnValue(noon);
+  try {
+    for (const [id,offset] of [["today",10000],["yesterday",-1]] as const) {
+      const run = {id,repo_id:repo,started_at:at(-60000),ended_at:at(offset),handoffs:[],
+        sessions:["builder","tester"].map(role => ({id:id+role,role,branch:"main",started_at:at(-60000),ended_at:at(offset)}))};
+      await db.execute({sql:"INSERT INTO runs VALUES (?,?,?,?,1,?)",args:[id,repo,run.started_at,run.ended_at,JSON.stringify(run)]});
+      await taskAction(db,"claim_task",repo,"main",id,null,{title:id,who:"tester"},midnight+offset-500);
+      await taskAction(db,"finish_task",repo,"main",id,null,{task:id,note:"Finished "+id},midnight+offset);
+    }
+    for (const [who,session,offset,text] of [
+      ["other",null,-1,"Before midnight"],["Testing",null,0,"At midnight"],["Testing",null,500,"Second step"],
+      ["builder","todaybuilder",1000,"Built"],["tester","todaytester",2000,"Checked"],
+      ["writer","solo",3000,"Wrote docs"],["owner","today",10000,"Finished today"],
+    ] as const) await db.execute({
+      sql:"INSERT OR REPLACE INTO plan_notes(repo_id,branch,who,session,state,at,text) VALUES (?,'main',?,?,'done',?,?)",
+      args:[repo,who,session,at(offset),text],
+    });
+    const b = await board(db,repo);
+    expect(b.done.count).toBe(5);
+    expect(b.done.items.map(i => i.title).sort()).toEqual(["At midnight","Run finished","Second step","Wrote docs","today"]);
+    expect(b.done.items.find(i => i.run === "today")?.steps).toHaveLength(2);
+    expect(b.done.items.at(-1)?.who).toBe("the testing agent");
+    expect(b.last).toHaveLength(2);
+    expect((await board(db,repo,midnight+4000)).timeline.rows.flatMap(l => l.marks).map(m => m.text).join(" ")).toContain("At midnight");
+  } finally { clock.mockRestore(); }
+});
+
+it("shows work from a role's note once, with or without a current claim",async () => {
+  await setNote(db,{repo_id:repo,branch:"main",who:"Testing",session:"u",state:"working",text:"Checking totals"});
+  expect((await board(db,repo)).unclaimedWork).toMatchObject([{name:"testing"}]);
+  await taskAction(db,"claim_task",repo,"main","u",null,{title:"Check totals",who:"Testing"});
+  expect((await board(db,repo)).unclaimedWork).toHaveLength(0);
+});
+
+it("counts a session hand-off with a Done line only if its work wasn't already counted",async () => {
+  await setNote(db,{repo_id:repo,branch:"main",who:"testing",session:"already",state:"done",text:"Tests passed"});
+  for (const [session,text] of [["solo","Goal: ship\nDone: Published"],["already","Done: Tests passed"],["open","Done: \nNext: Test"]])
+    await db.execute({sql:"INSERT INTO handoffs VALUES (?,?, 'main',?,'codex',?,?)",args:[session,repo,session,text,new Date().toISOString()]});
+  const b = await board(db,repo);
+  expect(b.done.items.map(i => i.title).sort()).toEqual(["Published","Tests passed"]);
+  // Only the session the board knows (from its note) gets a hand-off mark; the others have no line to sit on.
+  expect(b.timeline.rows.flatMap(l => l.marks).filter(m => m.kind === "handoff")).toHaveLength(1);
+});
+
+it("puts decisions and an open question on the same run and board timeline",async () => {
+  const start = new Date(Date.now()-300000).toISOString(), end = new Date().toISOString();
+  const run = {id:"shared",repo_id:repo,started_at:start,ended_at:end,handoffs:[],
+    sessions:[{id:"builder",tool:"codex",role:"builder",branch:"main",started_at:start,ended_at:end}]};
+  await db.execute({sql:"INSERT INTO runs VALUES ('shared',?,?,?,0,?)",args:[repo,start,end,JSON.stringify(run)]});
+  await db.execute({sql:`INSERT INTO records(id,repo_id,branch,kind,text,why,who,tool,session,created_at)
+    VALUES ('d',?,'main','decision','Use staging','Tests','builder','codex','builder',?)`,args:[repo,start]});
+  await note("builder");
+  const page = await runPage(db,"shared",repo);
+  const b = await board(db,repo);
+  for (const chart of [page?.timeline,b.timeline]) {
+    expect(chart?.rows[0]?.marks.map(m => m.kind)).toEqual(["decision","waiting"]);
+    expect(chart?.rows[0]?.marks[0]?.text).toContain("Use staging");
+  }
+  expect(b.done.count).toBe(0);
 });

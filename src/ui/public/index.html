@@ -165,7 +165,7 @@ function shell() {
   const oldCount = $('a[href="#review"] .sn-flag')?.textContent;
   const { settings: s = {ignored:[],who:""}, scan, tools: states } = data,
     a = scan.ai,
-    wait = waiting().length;
+    wait = waiting().filter(a => !a.sent).length;
   const broken = states.find((t) => t.missing || t.state === "Needs repair");
   const flag = a?.blocked
     ? "LLM paused"
@@ -869,6 +869,7 @@ function answerCard(a, home = false) {
 }
 const above = (i = 0, label = "Waiting for you, above") => btn("above",label,"quiet",i);
 function agentCard(a) {
+  if (a.state === "waiting" && a.sent) return actor(a.name,a.tool) + receipt(a);
   if (a.state === "waiting") return `<div class="sn-quiet-line"><b>${actor(a.name, a.tool)}</b> is waiting for you. ${agentTool(a.tool)} ${above(a.question,"Its question is above")}</div>`;
   const state = a.state === "done" ? "Done" : a.state === "quiet" ? "No news for " + duration(a.at) : a.state === "blocked"
     ? (/wait.*review/i.test(a.doing) ? "Waiting for the review agent" : "Blocked: " + esc(a.doing)) : "Working";
@@ -894,25 +895,32 @@ function agentTree(b) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(a);
   }
-  return sec("Working now", b.agents.length ?
+  const active = b.agents.filter(a => a.state === "working").length;
+  return sec("Working now · " + count(active,"agent"), (active ? "" : "<p>No agent has reported working or written to a live log in the last 15 minutes.</p>") + (b.agents.length ?
     join([...groups.values()], list => {
       const a = list[0], live = list.find(x => x.run && x.state !== "done");
       return `<div class="sn-team__head"><b>${short(a.repo)}${a.branch ? " · " + esc(a.branch) : ""}</b>${live ? link(path("run",live.run),"Read this run so far") : ""}</div>` +
         '<ul class="sn-tree">' + join(list,tree) + "</ul>";
-    }) + (b.agents.some(a => !seen.has(a)) ? '<ul class="sn-tree">' + join(b.agents,tree) + "</ul>" : "") : "No agents are working now.", "Lines show who started whom") +
-    sec("What agents asked muninn, last hour",askRows(b.asks));
+    }) + (b.agents.some(a => !seen.has(a)) ? '<ul class="sn-tree">' + join(b.agents,tree) + "</ul>" : "") : ""), "Recent and waiting agents are shown for context.") +
+    sec("How agents used muninn in the last hour · " + count(b.asks.length,"call"),b.asks.length ? askRows(b.asks) : "No agent called muninn in the last hour.");
 }
 function taskView(b) {
-  const labels = { expired: "Claim ran out", claimed:"Working", open:"Not claimed yet", done:"Done" };
-  return join([["expired",word("claim",true)+" ran out"],["claimed","In progress"],["open","Not claimed yet"],["done","Done today"]], ([state,title]) => {
+  const labels = { expired: "Claim ran out", claimed:"Claimed", open:"Not claimed yet" };
+  const empty = {expired:"No task claims have expired.",claimed:"No agents are working and no tasks have a current claim.",open:"No tasks are listed without a claim."};
+  return join([["expired",word("claim",true)+" ran out"],["claimed","In progress"],["open","Not claimed yet"]], ([state,title]) => {
     const list = b.tasks.filter(t => t.status === state), n = list.filter(t => t.waiting).length;
-    return sec(title + " · " + count(list.length,"task"),join(list,t =>
+    const extra = state === "claimed" ? b.unclaimedWork || [] : [];
+    const size = list.length + extra.length;
+    return sec(title + " · " + count(size,state === "claimed" ? "item" : "task"),join(list,t =>
       `<div class="sn-task"><div class="sn-task__top"><div><div class="sn-task__title">${esc(t.title)}</div>
         ${t.holder ? '<div class="sn-meta">Claimed by ' + esc(t.holder) + " · " + when(t.claimed) + "</div>" : ""}${meta(t)}</div>
         <div class="sn-row__side">${t.waiting ? above(t.question) : labels[state]}</div></div>
-        ${t.notes.length ? `<details><summary>${count(t.notes.length,"note")}</summary><ul class="sn-thread">${join(t.notes,n => `<li><b>${actor(n.who)}, ${clock(n.at)}</b> ${esc(n.text)}</li>`)}</ul></details>` : ""}</div>`),
-      state === "expired" && list.length ? "Nothing to do: the coordinator agent hands these on" : n ? above(list.find(t => t.waiting).question,n + " of them waiting for you") : "");
-  });
+        ${t.notes.length ? `<details><summary>${count(t.notes.length,"note")}</summary><ul class="sn-thread">${join(t.notes,n => `<li><b>${actor(n.who)}, ${clock(n.at)}</b> ${esc(n.text)}</li>`)}</ul></details>` : ""}</div>`) + join(extra,agentCard) + (size ? "" : empty[state]),
+      n ? above(list.find(t => t.waiting).question,n + " waiting for you") :
+        state === "claimed" ? "Current claims and agents working without a claim." : "Only tasks on the task list.");
+  }) + sec("Done today · " + count(b.done?.count || 0,"item"), '<p class="th-soft">Counts runs that ended today, steps marked done in plan notes, finished tasks and sessions with a hand-off that says what was done. Steps in a finished run appear under it.</p>' +
+    (join(b.done?.items || [],i => row(esc(i.title),esc(i.who)+" · "+short(i.repo)+" · "+esc(i.branch || "Branch not recorded") +
+      join(i.steps || [],step => "<div>"+clock(step.at)+" · "+esc(step.who)+" — "+esc(step.title)+"</div>"),clock(i.at),i.run ? path("run",i.run) : "")) || "No runs, steps, tasks or sessions were marked finished since midnight."));
 }
 let byTask = false;
 function boardBody(b) {
@@ -922,19 +930,81 @@ function boardBody(b) {
 }
 function agents() {
   const b = data.board;
-  return head("Agents","Who is working now and in the last day, across repos. What needs you comes first.") +
-    region("board", () => b.waiting.length ? sec("Waiting for you · " + count(b.waiting.length,"agent"),join(b.waiting,a => answerCard(a))) : "") + region("worktrees", warnings) + region("board", () => (!b.hasRuns && !b.agents.length && !b.tasks.length ?
+  const unanswered = b?.waiting.filter(a => !a.sent) || [];
+  return head("Agents",b ? "Done today · " + count(b.done?.count || 0,"item") + " across runs, plan notes, tasks and session hand-offs." : "") +
+    region("board", () => (unanswered.length ? sec("Waiting for you · " + count(unanswered.length,"question"),join(unanswered,a => answerCard(a))) : "") +
+      agentChart(b.timeline,true)) + region("worktrees", warnings, !states.worktrees?.failed) + region("board", () => (!b.hasRuns && !b.agents.length && !b.tasks.length && !b.done?.count ?
       '<section class="th-empty"><div class="th-empty__text"><h2>No runs yet.</h2><p>A run shows here when an agent starts in a repo muninn reads. Teams of agents that start each other show as one run, with lines between them.</p><p>See which repos muninn reads</p><code>muninn ui --repos</code></div>' + picture("sit") + '</section>' : "") +
     '<div id="board-body">' + boardBody(b) + '</div>' +
-    sec("Last day",join(b.last,r => row(when(r.start) + " · " + short(r.repo) + " · " + esc(r.branch || "Branch not recorded") + " · " + esc(r.roles.join(", ")), "", duration(r.start,r.end),path("run",r.id))) || "No runs finished in the last day."), true);
+    sec("Last day · " + count(b.last.length,"finished run"),join(b.last,r => row("Ended " + when(r.end) + " · " + short(r.repo) + " · " + esc(r.branch || "Branch not recorded") + " · " + esc(r.roles.join(", ")), "", duration(r.start,r.end),path("run",r.id))) || "No runs finished in the last day."), true);
 }
-function lanes(r) {
-  const start = Date.parse(r.start), span = Math.max(1,Date.parse(r.end)-start);
-  const pct = v => Math.max(0,Math.min(100,100*(v-start)/span));
-  return `<div class="sn-axis"><span></span><div class="sn-axis__ticks"><span>0 min</span><span>${duration(r.start,r.end)}</span></div></div>
-    <div class="sn-lanes">${join(r.lanes,l => `<div class="sn-lane"><div class="sn-lane__name">${actor(l.role, l.tool)} ${l.sub ? word("sub") : agentTool(l.tool)}</div><div class="sn-lane__track">
-    ${join(l.segments,s => `<i class="${s.kind === "tick" ? "sn-mark" : "sn-seg sn-seg--" + s.kind}" style="left:${pct(s.start)}%;${s.kind === "tick" ? "" : "width:" + (pct(s.end)-pct(s.start)) + "%"}"></i>`)}</div></div>`)}</div>
-    <div class="sn-key"><span><i class="sn-seg--work"></i>working</span><span><i class="sn-seg--wait"></i>waiting</span><span><i class="sn-seg--back"></i>fixing after a send-back</span><span><i class="sn-tick"></i>${word("back")}</span><span><i class="sn-seg--sub"></i>${word("sub")}</span></div>`;
+let timelineEnd = 0, pendingQuestion;
+const pastWindows = [];
+const timeRange = 3 * 3600000;
+const tookTime = ms => ms < 1000 ? Math.max(0,Math.round(ms)) + " ms" : ms < 60000 ? Math.round(ms/1000) + " s" : duration(0,ms);
+function agentChart(t, board = false) {
+  if (!t) return "";
+  const {from,to,rows} = t, span = Math.max(1,to-from);
+  const now = to === t.now, pct = x => Math.min(100,Math.max(0,(x-from)*100/span));
+  const controls = board ? btn("earlier","‹ earlier","quiet") + (now ? '<button class="th-btn th-btn--quiet" disabled>later ›</button>' : btn("later","later ›","quiet")) : "";
+  const symbols = {note:"•",decision:"◆",handoff:"→",review_rejected:"×",approved:"✓",rework:"↩"};
+  const hint = "Point to a mark or use Tab and the arrow keys to read it.";
+  const ticks = span < 180000 ? [0,1] : [0,1/3,2/3,1];
+  return sec("Who worked when", '<div class="sn-time" data-from="'+from+'" data-to="'+to+'" data-live="'+now+'" data-board="'+board+'">' +
+    '<div class="sn-time__range">'+when(from)+" – "+when(to)+'</div>' +
+    (rows.length ? `<div class="sn-readout" aria-live="polite" data-hint="${hint}">${hint}</div>
+    <div class="sn-axis"><b>Agent</b><div class="sn-axis__ticks">${join(ticks,f => `<span>${f===1 && now ? "now" : clock(from+span*f)}</span>`)}</div><b>Took</b></div>
+    <div class="sn-lanes${now ? " is-now" : ""}">${join(rows,l => {
+      const live = l.live && now, cut = l.startsBefore || l.endsAfter, width = pct(l.end)-pct(l.start);
+      const shape = (l.startsBefore ? " cut-left" : "")+(l.endsAfter ? " cut-right" : "")+(live ? " is-live" : "")+
+        (!cut && !live && width<0.8 ? " is-tick" : "");
+      const name = actor(l.name,l.tool);
+      const batch = l.wave && rows.some(other => other !== l && other.parent === l.parent && other.wave === l.wave);
+      return `<div class="sn-lane" data-start="${l.start}" data-end="${l.end}">
+        <div class="sn-lane__name${l.depth ? " is-child" : ""}" style="--depth:${Math.min(5,l.depth)}">${name}${batch ? '<small>Wave '+l.wave+'</small>' : ""}</div>
+        <div class="sn-lane__track">${l.end < from || l.start > to ? "" : `<i class="sn-seg${shape}" style="left:${pct(l.start)}%;width:${width}%;--tone:var(--${l.depth ? "sub-"+(1+(l.depth-1)%3) : "ink"})"></i>`}
+        ${join(l.marks,m => {
+          const wait = m.kind==="waiting", label = clock(m.at)+" · "+cap(m.text);
+          const action = wait ? board ? 'data-action="above" data-value="'+m.question+'"' : 'data-action="question" data-value="'+m.at+'"' : "";
+          return `<button type="button" class="sn-event sn-event--${m.kind}" data-at="${m.at}" style="left:${pct(m.at)}%" aria-label="${esc(label)}" ${action}>${wait ? picture("alert") : symbols[m.kind]}</button>`;
+        })}</div><span class="sn-elapsed">${l.end-l.start < 1000 && !live ? "" : tookTime(l.end-l.start)}</span></div>`;
+    })}</div><div class="sn-key">• Note　◆ Decision　→ Hand-off　× Sent back　✓ Approved　↩ Follow-up</div>`
+    : "No sessions or notes were recorded in these hours.") + "</div>",controls);
+}
+function readMark(e) {
+  const mark = e.target.closest?.(".sn-event");
+  if (!mark) return;
+  const output = mark.closest(".sn-time").querySelector(".sn-readout");
+  if (e.relatedTarget && mark.contains(e.relatedTarget)) return;
+  const active = e.type === "focusout" ? null : e.type === "mouseout" ? mark.closest(".sn-time").querySelector(".sn-event:focus") : mark;
+  output.textContent = active?.getAttribute("aria-label") || output.dataset.hint;
+}
+// focusin and focusout have no on- properties, so listen for them.
+for (const type of ["mouseover","mouseout","focusin","focusout"]) document.addEventListener(type, readMark);
+function tickChart() {
+  const chart = $('.sn-time[data-live="true"]');
+  // Growth is data, not decoration (M-live-grow), so it continues with motion off; only the tip stops breathing.
+  if (!chart || document.hidden) return;
+  const to = Date.now(), from = chart.dataset.board === "true" ? to-timeRange : Number(chart.dataset.from);
+  const pct = at => Math.max(0,Math.min(100,(at-from)*100/Math.max(1,to-from)));
+  for (const lane of chart.querySelectorAll(".sn-lane")) {
+    const bar = lane.querySelector(".sn-seg");
+    if (!bar) continue;
+    const start = Number(lane.dataset.start), live = bar.classList.contains("is-live");
+    const end = live ? to : Number(lane.dataset.end);
+    bar.hidden = end < from;
+    bar.classList.toggle("cut-left", start < from);
+    bar.style.left = pct(start)+"%";
+    bar.style.width = pct(end)-pct(start)+"%";
+    if (live) lane.querySelector(".sn-elapsed").textContent = tookTime(end-start);
+  }
+  for (const mark of chart.querySelectorAll(".sn-event")) {
+    mark.hidden = Number(mark.dataset.at)<from;
+    mark.style.left = pct(Number(mark.dataset.at))+"%";
+  }
+  chart.querySelector(".sn-time__range").textContent = when(from)+" – "+when(to);
+  const ticks = chart.querySelectorAll(".sn-axis__ticks span");
+  ticks.forEach((el,i) => { if (i<ticks.length-1) el.textContent = clock(from+(to-from)*i/(ticks.length-1)); });
 }
 function run() {
   const r = data.run;
@@ -958,7 +1028,7 @@ function run() {
     '<p class="th-soft">Tokens: what agents read and wrote.' + (tokens ? " They read " + r.tokensIn.toLocaleString() + (r.tokensIn === 1 ? " token" : " tokens") + " and wrote " + r.tokensOut.toLocaleString() + (r.tokensOut === 1 ? " token" : " tokens") + "." : "") + "</p>" +
     sec("What went wrong",join(r.problems,h => row(actor(h.from) + (h.back ? " sent the work back to " + esc(agentName(h.to)) : " made a fix after approval") + ".",esc(h.reason),clock(h.at))) +
       records(corrections) + '<p class="th-soft">' + (!r.problems.some(h => !h.back) ? "No fixes after approval. " : "") + (!corrections.length ? "No corrections from you." : "") + "</p>") +
-    sec("Who worked when",lanes(r),"One lane per role, side by side in time") +
+    agentChart(r.timeline) +
     sec("What muninn told each agent",r.told.length ? `<div class="sn-scroll"><table class="sn-table"><thead><tr><th>Agent</th><th>Told</th><th>When</th><th>Did it help?</th></tr></thead><tbody>${join(r.told,t => `<tr><td>${actor(t.role, t.tool)}</td><td>${esc(t.text)}</td><td>${t.start ? "At the start" : (t.keyword && t.keyword !== "(asked)" ? "When “" + esc(t.keyword) + "” came up, " : "") + clock(t.at)}</td><td>${esc(t.help)}</td></tr>`)}</tbody></table></div>` : "No lessons recorded for this run.") +
     join(r.lanes,l => {
       const step = s => {
@@ -1237,7 +1307,7 @@ function pageRequests() {
       return {added,suggestions,proposals};
     },
   };
-  if (["home","agents"].includes(page)) jobs.board = () => api("board");
+  if (["home","agents"].includes(page)) jobs.board = () => api("board",page === "agents" && timelineEnd ? {to:timelineEnd} : {});
   if (["home","lessons","lesson"].includes(page)) jobs.impact = () => api("impact");
   if (page === "home") jobs.recent = () => api("recent");
   if (page === "run") jobs.run = () => api("run",{id});
@@ -1295,7 +1365,7 @@ async function fetchPart(key, silent, read = requests[key]) {
       if (!active() || editing || choices.length) return;
     }
     if (silent && (busy || drafting())) return;
-    if (key === "board" && !first && drafting()) return;
+    if (key === "board" && !first && drafting() && page !== "agents") return;
     accept(key,value);
     state.arrived = first && state.blocks && !silent;
     if (key === "plan" && !part) void fetchPart("records", silent).catch(error);
@@ -1308,11 +1378,22 @@ async function fetchPart(key, silent, read = requests[key]) {
       state.loading = state.slow = false;
       delete state.previous;
       render();
+      if (key === "board" && pendingQuestion && page === "agents") {
+        const i = waiting().findIndex(a => Date.parse(a.at) === pendingQuestion);
+        pendingQuestion = undefined;
+        if (i >= 0) void act("above",i);
+      }
     }
   }
 }
 function refresh(keys, silent = false) {
-  const pending = keys.filter(k => requests[k]).map(k => fetchPart(k,silent));
+  // Git checks use synchronous commands. Let the browser receive the board before starting them.
+  const defer = page === "agents" && keys.includes("board") && keys.includes("worktrees");
+  const token = epoch;
+  const pending = keys.filter(k => requests[k] && !(defer && k === "worktrees")).map(async k => {
+    await fetchPart(k,silent);
+    if (defer && k === "board" && token === epoch) await fetchPart("worktrees",silent);
+  });
   if (!silent) render();
   return Promise.all(pending);
 }
@@ -1386,6 +1467,21 @@ async function act(k, v, el) {
     $("form input").focus();
     return;
   }
+  if (k === "earlier" || k === "later") {
+    const t = data.board.timeline;
+    if (k === "earlier") {
+      pastWindows.push(timelineEnd);
+      timelineEnd = t.from;
+    } else timelineEnd = pastWindows.pop() || 0;
+    return refresh(["board"]);
+  }
+  if (k === "question") {
+    timelineEnd = 0;
+    pastWindows.length = 0;
+    pendingQuestion = Number(v);
+    location.hash = "agents";
+    return;
+  }
   if (k === "view") {
     byTask = v === "task";
     update($("#board-body"), boardBody(data.board));
@@ -1406,14 +1502,12 @@ async function act(k, v, el) {
     const result = await post("answers",{repo:a.repo,branch:a.noteBranch,who:a.who,at:a.at,text:field.value});
     if (!box.isConnected) return;
     a.sent = result.created_at;
-    if (page === "home") {
-      const agent = data.board.agents.find(x => x.at === a.at && x.who === a.who);
-      if (agent) agent.sent = a.sent;
-      render();
-      return;
-    }
-    // Leave drafts for the other waiting agents untouched.
-    box.outerHTML = receipt(a);
+    const agent = data.board.agents.find(x => x.repo === a.repo && x.at === a.at && x.who === a.who);
+    if (agent) agent.sent = a.sent;
+    for (const t of data.board.tasks) if (t.question === Number(box.dataset.question)) t.waiting = false;
+    for (const l of data.board.timeline?.rows || []) for (const m of l.marks)
+      if (m.question === Number(box.dataset.question)) m.kind = "note";
+    render();
     return;
   }
   if (k === "edit" || k === "when" || k === "cancel") {
@@ -1550,7 +1644,7 @@ async function perform(fn, el, label) {
   const timer = setTimeout(() => {
     if (!el?.isConnected || epoch !== token) return;
     const k = el.dataset.action;
-    el.dataset.working = label || (k === "k" && queue[0]?.target ? "Merging…" : verbs[k]) || "Saving…";
+    el.dataset.working = label || (["earlier","later"].includes(k) && "Loading…") || (k === "k" && queue[0]?.target ? "Merging…" : verbs[k]) || "Saving…";
     el.classList.add("sn-working");
   },150);
   try { await fn(); }
@@ -1602,6 +1696,12 @@ document.onsubmit = (e) => {
 };
 document.onkeydown = (e) => {
   const key = e.key.toLowerCase();
+  if (e.target.matches(".sn-event") && ["arrowleft","arrowright"].includes(key)) {
+    const buttons = [...e.target.closest(".sn-time").querySelectorAll(".sn-event:not([hidden])")];
+    e.preventDefault();
+    buttons[buttons.indexOf(e.target) + (key === "arrowleft" ? -1 : 1)]?.focus();
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && key === "k") {
     e.preventDefault();
     if (page === "ask") $("form input")?.focus();
@@ -1627,6 +1727,7 @@ document.onkeydown = (e) => {
 };
 onhashchange = () => load().catch(error);
 load().catch(error);
+setInterval(tickChart,3000);
 setInterval(() => {
   if (document.hidden || busy || drafting() || !data.base) return;
   if (page === "run" && !data.run?.going) return;

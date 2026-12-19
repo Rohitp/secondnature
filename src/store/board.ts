@@ -86,7 +86,7 @@ export async function taskAction(db: Client, action: string, repo: string, branc
 
 type TaskRow = {
   repo_id: string; branch: string; title: string; holder: string | null; holder_session: string | null;
-  claimed_at: string | null; worktree: string | null; status: "claimed" | "expired" | "open" | "done"; thread: string;
+  done_at: string | null; claimed_at: string | null; worktree: string | null; status: "claimed" | "expired" | "open" | "done"; thread: string;
 };
 export async function tasks(db: Client, repo: string | null, now = Date.now()) {
   const midnight = new Date(now);
