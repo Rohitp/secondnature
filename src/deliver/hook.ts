@@ -15,6 +15,7 @@ import { notTyped, OWN_RUN_MARK, stripPrivate } from "../logs/types.js";
 import { getDial } from "../store/dial.js";
 import { adoptRepo } from "../repo/adopt.js";
 import { getPlan, planText } from "../plan/plan.js";
+import { RECORD_LINES, soundsLikeRuleOrCorrection } from "./record-nudge.js";
 
 export type HookInput = { hook_event_name?: string; session_id?: string; cwd?: string; source?: string; prompt?: string; tool_name?: string; tool_input?: { command?: string; file_path?: string; notebook_path?: string; path?: string; pattern?: string }; tool_response?: unknown; error?: string; transcript_path?: string | null; [k: string]: unknown };
 type Row = { unchecked?: number; id: string; text: string; always_on: number; updated_at: string; pattern: string | null; role?: string | null };
@@ -104,7 +105,9 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
   const askedText = [answers, asked.length ? ["The engineer asked muninn to tell you this now, from a lesson they kept:", ...asked.map((a) => `- ${a.text}`)].join("\n") : null].filter(Boolean).join("\n") || null;
   if (dial === "quiet" || (dial === "start" && midTask)) { if (askedText) return askedText; await log("paused"); return null; }
   const reminder = typed && session && await nudgeDueForPrompt(db, repo, session, typed)
-    ? "If what the engineer just said should hold for later agents, record it with muninn: add_lesson for a lasting rule, record for a decision on this branch." : "";
+    ? "If what the engineer just said should hold for later agents, record it with muninn: add_lesson with their exact words for a lasting rule, record_decision for a decision or correction on this branch." : "";
+  // Subagents and workflow agents never see muninn's connect instructions: tell them when to record as they start.
+  const recordLines = event === "SubagentStart" && (client === "codex" || hasMcp()) ? ["When to record with muninn:", ...RECORD_LINES.map((l) => `- ${l}`)].join("\n") : "";
   // Switched-off lessons stay kept but are never told.
   // In a team of agents, a role's lessons go only to that role: a subagent by its type, a session by its worktree's name.
   const { worktreeOf } = await import("../workflow/runs.js");
@@ -190,7 +193,7 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
     searchable ? `muninn also keeps ${searchable} note(s) and lesson(s) about this work that aren't sent automatically. Before guessing how something here works or runs, look it up with ${via("search_history", `muninn ask "your question"`)}` : "",
     stored ? `muninn keeps ${stored} earlier session(s) in this repo. Look things up instead of guessing when:\n- the engineer refers to past work ("like last time", "the bug we fixed", "what did we decide"): ${via("search_history", `muninn recall "what you're looking for"`)}\n- you're about to change something that was decided or fixed before: ${via("get_related", `muninn related "that decision or fix"`)} shows why it is the way it is and what depends on it${mcp ? "\n- the work involves agent teams, subagents or workflows: the muninn tool get_runs shows how earlier runs went, by role\n- you start, finish or get stuck on a step of the plan, or start other sessions or subagents: the muninn tool plan_note, one plain sentence each (for other agents, when each starts, finishes, is blocked or needs the engineer), so the plan stays current and the engineer can read what's going on without asking you" : ""}` : "",
   ].filter(Boolean).join("\n") || null;
-  if (!reminder && !recent && !out.length && !waiting && !handoff && !plan && !loopHint && !askLine && !askedText) { await log("no_match"); return null; }
+  if (!reminder && !recordLines && !recent && !out.length && !waiting && !handoff && !plan && !loopHint && !askLine && !askedText) { await log("no_match"); return null; }
   const lines: string[] = [];
   if (askedText) lines.push(askedText, "");
   // The plan, the look-it-up reminder and loop warnings are told too: log them, so the page can show all of it.
@@ -201,6 +204,7 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
   if (handoff) lines.push(handoff, "");
   if (recent) { lines.push(recent, ""); await log("sent", undefined, tokens(recent), "records"); }
   if (reminder) { lines.push(reminder); await log("sent", undefined, tokens(reminder), "note"); }
+  if (recordLines) { lines.push(recordLines, ""); await log("sent", undefined, tokens(recordLines), "note"); }
   if (plan) lines.push(plan, "");
   const kept = out.filter(r => !r.unchecked), unchecked = out.filter(r => r.unchecked);
   if (kept.length) lines.push("Lessons the engineer kept in muninn, from earlier sessions:", ...kept.map(r => `- ${r.text}`));
@@ -302,7 +306,7 @@ export async function catchStanding(db: Client, repo: string | null, session: st
 
 /** Count typed prompts across short-lived hook processes. Four prompts must pass after a reminder. */
 async function nudgeDueForPrompt(db: Client, repo: string | null, session: string, prompt: string) {
-  const rule = prompt.length >= 8 && prompt.length <= 1000 && /\b(don['’]?t|never|always|from now on|stop|that['’]?s wrong|you should|must|required|instead)\b/i.test(prompt);
+  const rule = soundsLikeRuleOrCorrection(prompt);
   const key = "rule-reminder:" + session;
   if (!rule) {
     await db.execute({ sql: "UPDATE meta SET value=value-1 WHERE key=? AND CAST(value AS INTEGER)>0", args: [key] });

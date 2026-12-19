@@ -96,7 +96,7 @@ claude plugin install muninn-panel@muninn
 
 | Tool | How |
 |---|---|
-| Claude Code (terminal and desktop app) | Hooks: session start, your prompt, failed commands, subagents (each told its role's lessons). Agent-team hooks record which teammate did which task |
+| Claude Code (terminal and desktop app) | Hooks: session start, your prompt, failed commands, subagents (each told its role's lessons and when to record decisions), and the end of an agent's work (asked once whether it decided anything later agents need). Agent-team hooks record which teammate did which task |
 | Codex | The same hooks, in `~/.codex/hooks.json`. Built from Codex's documentation, not yet tested live |
 | Cursor | Rules files in `.cursor/rules/`, turned on by themselves once you use Cursor in a repo |
 | Antigravity | Rules files in `.agents/rules/`, turned on by themselves once you use Antigravity in a repo, and written into each agent's worktree with that role's lessons. Hooks in `~/.gemini/config/hooks.json` warn an agent mid-run when a command keeps failing the same way, and pass on keyword lessons. Its sessions, and its swarms' board messages, are read from its plain-text transcripts |

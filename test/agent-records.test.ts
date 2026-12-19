@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cursorRules } from "../src/deliver/cursor.js";
 import { deliver } from "../src/deliver/hook.js";
+import { END_NUDGE, endNudge, soundsLikeRuleOrCorrection } from "../src/deliver/record-nudge.js";
 import { callTool } from "../src/mcp/server.js";
 import { repoIdentity } from "../src/repo/identity.js";
 import { reviewAdded, uncheckedLessons } from "../src/store/agent-lessons.js";
@@ -172,7 +173,7 @@ describe("records and prompts", () => {
     execFileSync("git", ["init", "-q", "-b", "topic", cwd]);
     const repo = repoIdentity(cwd)!;
     await ensureRepo(db, repo, cwd);
-    const save = (text: string, fields = {}) => callTool(db, "record", { repo, branch: "topic", text, kind: "decision", why: "Avoid regressions", who: "builder", ...fields }, embed);
+    const save = (text: string, fields = {}) => callTool(db, "record_decision", { repo, branch: "topic", text, kind: "decision", why: "Avoid regressions", who: "builder", ...fields }, embed);
     await save("Old answer", { kind: "answer" });
     await save("Earlier correction", { kind: "correction" });
     await db.execute("UPDATE records SET created_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-4 days')");
@@ -205,6 +206,49 @@ describe("records and prompts", () => {
     const data = JSON.stringify({ sessions: [{ id: "child", launched_by: "parent", typed: 1 }] });
     await db.execute({ sql: "INSERT INTO runs VALUES ('run',?,'2026','2026',1,?)", args: [repoIdentity(cwd), data] });
     expect(await deliver(db, "codex", { cwd, session_id: "child", hook_event_name: "UserPromptSubmit", prompt: "Testing is required." })).toBeNull();
+  });
+  it("still accepts the old tool name record, from agents whose session started before the rename", async () => {
+    const cwd = tmp();
+    execFileSync("git", ["init", "-q", "-b", "topic", cwd]);
+    const repo = repoIdentity(cwd)!;
+    await ensureRepo(db, repo, cwd);
+    expect(await callTool(db, "record", { repo, branch: "topic", kind: "decision", text: "Use Intl, not date-fns.", why: "No new dependency.", who: "builder" }, embed)).toBe("Recorded on topic.");
+    expect((await db.execute("SELECT text FROM records")).rows.map((r) => r.text)).toEqual(["Use Intl, not date-fns."]);
+  });
+  it("hears rules and corrections in short typed messages, not in long pastes or plain questions", () => {
+    for (const t of ["No, don't mock fs in tests, use a temp dir.", "From now on, never use default exports.", "Let's go with Intl instead.", "Actually, use pnpm.", "We decided on Postgres.", "Prefer named exports here."])
+      expect(soundsLikeRuleOrCorrection(t), t).toBe(true);
+    for (const t of ["How is it going?", "Add a sum() util with tests.", "okay", "always " + "x".repeat(1000)])
+      expect(soundsLikeRuleOrCorrection(t), t).toBe(false);
+  });
+  it("tells a starting subagent when to record, since it never sees muninn's connect instructions", async () => {
+    const cwd = tmp();
+    execFileSync("git", ["init", "-q", "-b", "topic", cwd]);
+    const told = await deliver(db, "codex", { cwd, session_id: "s", hook_event_name: "SubagentStart", agent_type: "reviewer" });
+    expect(told).toContain("record_decision (one sentence: what and why)");
+    expect(told).toContain("add_lesson with their exact words");
+  });
+  it("asks once, when an agent that changed files finishes without recording anything", async () => {
+    const dir = tmp();
+    const log = join(dir, "s.jsonl"), quiet = join(dir, "q.jsonl");
+    writeFileSync(log, JSON.stringify({ type: "custom_tool_call", name: "apply_patch" }) + "\n");
+    writeFileSync(quiet, JSON.stringify({ type: "message", text: "Just a question" }) + "\n");
+    // Only answered questions: nothing to ask about.
+    expect(await endNudge(db, { session_id: "q", transcript_path: quiet })).toBeNull();
+    expect(await endNudge(db, { session_id: "e", transcript_path: log })).toBe(END_NUDGE);
+    expect(await endNudge(db, { session_id: "e", transcript_path: log })).toBeNull();
+    // A subagent of the same session gets its own once.
+    expect(await endNudge(db, { session_id: "e", agent_id: "sub1", agent_transcript_path: log })).toBe(END_NUDGE);
+    expect(await endNudge(db, { session_id: "e", agent_id: "sub1", agent_transcript_path: log })).toBeNull();
+    // Something was recorded in the session: no question.
+    await db.execute({ sql: "INSERT INTO agent_queries (id,ts,repo,branch,session,tool,surface,query,results,ms) VALUES ('x',?,?,'main','r','codex','record_decision','Chose Intl',1,1)", args: [new Date().toISOString(), repo] });
+    expect(await endNudge(db, { session_id: "r", transcript_path: log })).toBeNull();
+    // Codex edits through shell commands too: uncommitted changes in the repo count.
+    const cwd = tmp();
+    execFileSync("git", ["init", "-q", cwd]);
+    expect(await endNudge(db, { session_id: "g", cwd, transcript_path: quiet })).toBeNull();
+    writeFileSync(join(cwd, "new.js"), "export const a = 1;\n");
+    expect(await endNudge(db, { session_id: "g2", cwd, transcript_path: quiet })).toBe(END_NUDGE);
   });
   it("nudges on typed corrections at most once per five prompts per session", async () => {
     const prompt = (prompt: string, session_id = "one") => deliver(db, "codex", { hook_event_name: "UserPromptSubmit", prompt, session_id });

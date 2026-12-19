@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { answerData, gatherSources } from "../src/commands/answer.js";
-import { callTool, cutClean, resolveRepo, TOOLS } from "../src/mcp/server.js";
+import { callTool, cutClean, MCP_INSTRUCTIONS, resolveRepo, TOOLS } from "../src/mcp/server.js";
 import { installMcp, uninstallMcp } from "../src/mcp/install.js";
 import { addItem } from "../src/plan/plan.js";
 import { repoIdentity } from "../src/repo/identity.js";
@@ -44,15 +44,25 @@ describe("answers from everything muninn keeps", () => {
 
 describe("the MCP tools", () => {
   it("lists its tools, each with a schema", () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(["search_history", "open_results", "where_left_off", "get_plan", "list_lessons", "get_related", "get_week", "get_runs", "list_repos", "record", "add_lesson", "suggest_lesson", "plan_note", "review_lesson", "check_answers", "claim_task", "task_note", "finish_task", "release_task"]);
+    expect(TOOLS.map((t) => t.name)).toEqual(["search_history", "open_results", "where_left_off", "get_plan", "list_lessons", "get_related", "get_week", "get_runs", "list_repos", "record_decision", "add_lesson", "suggest_lesson", "plan_note", "review_lesson", "check_answers", "claim_task", "task_note", "finish_task", "release_task"]);
     for (const t of TOOLS) expect(t.inputSchema.type).toBe("object");
   });
   it("says when to use each tool first, and marks which ones only read", () => {
     // An agent reaches for a tool when its description names the moment it's in, so each opens with when to use it.
-    for (const t of TOOLS.filter((t) => t.name !== "review_lesson")) expect(t.description).toMatch(/^(Use this|Call this)/);
+    for (const t of TOOLS) expect(t.description).toMatch(/^(Use this|Call this)/);
     for (const t of TOOLS) expect(t.title).toBeTruthy();
     const writes = TOOLS.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name);
-    expect(writes).toEqual(["record", "add_lesson", "suggest_lesson", "plan_note", "review_lesson", "check_answers", "claim_task", "task_note", "finish_task", "release_task"]);
+    expect(writes).toEqual(["record_decision", "add_lesson", "suggest_lesson", "plan_note", "review_lesson", "check_answers", "claim_task", "task_note", "finish_task", "release_task"]);
+  });
+  it("names the moments to record in the first 240 characters, which is all Codex shows before the tools are opened", () => {
+    const first = MCP_INSTRUCTIONS.slice(0, 240);
+    expect(first).toContain("record_decision");
+    expect(first).toContain("add_lesson");
+    expect(MCP_INSTRUCTIONS).toContain("You chose between two approaches, or the engineer corrected you: record_decision (one sentence: what and why).");
+    expect(MCP_INSTRUCTIONS).toContain("The engineer stated a rule (\"always…\", \"never…\", \"from now on…\"): add_lesson with their exact words.");
+    // The old tool name is gone from what agents are told.
+    expect(MCP_INSTRUCTIONS).not.toMatch(/\brecord\b(?!_)/);
+    expect(MCP_INSTRUCTIONS.split("\n").length).toBeLessThanOrEqual(10);
   });
   it("finds a repo by its short name, and says which ones exist when it can't", async () => {
     const db = await openDb();
