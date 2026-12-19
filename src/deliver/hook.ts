@@ -142,7 +142,8 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
   // Where the last session on this branch left off, at the start of a fresh session only.
   let handoff: string | null = null;
   const freshStart = event === "SessionStart" && (input.source === "startup" || input.source === "clear") && !!repo && !!input.cwd;
-  const branch = event === "SessionStart" && input.cwd ? currentBranch(input.cwd) : null;
+  // Recent decisions on the branch go to every new session and subagent, filtered by its role.
+  const branch = (event === "SessionStart" || event === "SubagentStart") && input.cwd ? currentBranch(input.cwd) : null;
   const recent = repo && branch ? await decisions(db, repo, branch, { role: typeof input.agent_type === "string" ? input.agent_type : role }) : "";
   if (freshStart && repo && cfg.handOver !== false) {
     const h = branch ? await latestHandoff(db, repo, branch, cfg.handoffDays, session) : null;

@@ -70,7 +70,7 @@ export async function decide(db: Store, id: string, d: { status?: "live" | "reje
   }
   if (d.status) { sets.push("status=?"); args.push(d.status); }
   // New text makes the plain line and questions stale. The next learn, or the UI, writes them again.
-  if (d.text !== undefined) { sets.push("text=?", "edited_by_person=1", "plain=NULL", "embedding=NULL"); args.push(d.text); }
+  if (d.text !== undefined) { sets.push("text=?", "edited_by_person=1", "plain=NULL"); args.push(d.text); }
   if (d.news !== undefined) { sets.push("news_to_engineer=?"); args.push(d.news ? 1 : 0); }
   if (d.alwaysOn !== undefined) { sets.push("always_on=?"); args.push(d.alwaysOn ? 1 : 0); }
   if (d.global !== undefined) { sets.push("scope=?"); args.push(d.global ? "global" : "repo"); }
@@ -173,7 +173,7 @@ export async function addToOlder(db: Client, newId: string, olderId: string, tex
 
 /** New wording for a lesson nobody has kept yet (a waiting suggestion or a fact): applied at once, no review needed. */
 export async function reword(db: Store, id: string, text: string, by: string, vector?: Float32Array) {
-  await db.execute({ sql: "UPDATE lessons SET text=?, plain=NULL, embedding=NULL, updated_at=? WHERE id=?", args: [text, now(), id] });
+  await db.execute({ sql: "UPDATE lessons SET text=?, plain=NULL, updated_at=? WHERE id=?", args: [text, now(), id] });
   if (vector) await db.execute({ sql: "UPDATE lessons SET embedding=vector32(?) WHERE id=?", args: [`[${[...vector].join(",")}]`, id] });
   await db.execute({ sql: "DELETE FROM lessons_fts WHERE lesson_id=?", args: [id] });
   await db.execute({ sql: "INSERT INTO lessons_fts (lesson_id,text) VALUES (?,?)", args: [id, text] });
