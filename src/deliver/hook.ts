@@ -9,12 +9,14 @@ import { errorLine, normCommand } from "../learn/signals.js";
 import { isPaused, settings } from "../config.js";
 import { repoIdentity } from "../repo/identity.js";
 import { currentBranch, handoffText, latestHandoff } from "../handoff/handoff.js";
+import { decisions } from "../store/records.js";
+import { notTyped, OWN_RUN_MARK, stripPrivate } from "../logs/types.js";
 import { getDial } from "../store/dial.js";
 import { adoptRepo } from "../repo/adopt.js";
 import { getPlan, planText } from "../plan/plan.js";
 
 export type HookInput = { hook_event_name?: string; session_id?: string; cwd?: string; source?: string; prompt?: string; tool_name?: string; tool_input?: { command?: string; file_path?: string; notebook_path?: string; path?: string; pattern?: string }; tool_response?: unknown; error?: string; transcript_path?: string | null; [k: string]: unknown };
-type Row = { id: string; text: string; always_on: number; updated_at: string; pattern: string | null; role?: string | null };
+type Row = { unchecked?: number; id: string; text: string; always_on: number; updated_at: string; pattern: string | null; role?: string | null };
 const tokens = (t: string) => Math.ceil(t.length / 4);
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Case-insensitive literal match on word boundaries. */
@@ -74,7 +76,9 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
   }
   // A standing instruction you typed becomes a suggestion now, whatever the dial says: nothing is told to agents here.
   // Only what a person typed: not a message another session or agent sent in (those arrive as prompts too).
-  if (event === "UserPromptSubmit" && input.prompt && !(await import("../logs/types.js")).notTyped(input.prompt)) { try { await catchStanding(db, repo, session, client, input.prompt); } catch { /* never block a prompt */ } }
+  const fromAgent = input.agent_id || input.parent_session_id || input.transcript_path?.includes("/subagents/") || input.prompt?.includes(OWN_RUN_MARK);
+  const typed = event === "UserPromptSubmit" && input.prompt && !fromAgent && !notTyped(input.prompt) ? stripPrivate(input.prompt).trim() : "";
+  if (typed) { try { await catchStanding(db, repo, session, client, typed); } catch { /* never block a prompt */ } }
   // The dial: quiet holds everything back; "start" speaks only when a session starts, never mid-task.
   // Loops are counted whatever the setting, so the panel can show them; the agent is told only mid-task.
   const loopHint = failed(event, input) && session ? await trackLoop(db, session, repo, input) : null;
@@ -85,6 +89,8 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
   for (const a of asked) await log("sent", { id: a.id, pattern: ASKED }, tokens(a.text));
   const askedText = asked.length ? ["The engineer asked muninn to tell you this now, from a lesson they kept:", ...asked.map((a) => `- ${a.text}`)].join("\n") : null;
   if (dial === "quiet" || (dial === "start" && midTask)) { if (askedText) return askedText; await log("paused"); return null; }
+  const reminder = typed && session && await nudgeDueForPrompt(db, repo, session, typed)
+    ? "If what the engineer just said should hold for later agents, record it with muninn: add_lesson for a lasting rule, record for a decision on this branch." : "";
   // Switched-off lessons stay kept but are never told.
   // In a team of agents, a role's lessons go only to that role: a subagent by its type, a session by its worktree's name.
   const { worktreeOf } = await import("../workflow/runs.js");
@@ -101,7 +107,7 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
     rows = (await db.execute({ sql: `SELECT l.id,l.text,l.always_on,l.updated_at,l.role,NULL pattern FROM lessons l WHERE ${scope} AND l.always_on=1`, args: [repo, repo, role] })).rows as unknown as Row[];
   } else if (event === "UserPromptSubmit" || (failed(event, input) && settings().warnFails !== false)) {
     const hay = event === "UserPromptSubmit" ? input.prompt ?? "" : `${input.tool_input?.command ?? fileCall(input)?.cmd ?? ""}\n${input.error ?? responseText(input.tool_response)}`;
-    const all = (await db.execute({ sql: `SELECT l.id,l.text,l.always_on,l.updated_at,l.role,t.pattern FROM lessons l JOIN triggers t ON t.lesson_id=l.id WHERE ${scope}`, args: [repo, repo, role] })).rows as unknown as Row[];
+    const all = (await db.execute({ sql: `SELECT l.id,l.text,l.always_on,l.updated_at,l.role,t.pattern,(l.added_by='agent' AND l.checked_at IS NULL) unchecked FROM lessons l JOIN triggers t ON t.lesson_id=l.id WHERE ${scope}`, args: [repo, repo, role] })).rows as unknown as Row[];
     rows = all.filter((r) => r.pattern && matches(r.pattern, hay));
     // Lessons told every session that were kept after this session started: it never got them, so tell it now.
     if (event === "UserPromptSubmit" && session) {
@@ -136,7 +142,8 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
   // Where the last session on this branch left off, at the start of a fresh session only.
   let handoff: string | null = null;
   const freshStart = event === "SessionStart" && (input.source === "startup" || input.source === "clear") && !!repo && !!input.cwd;
-  const branch = freshStart ? currentBranch(input.cwd!) : null;
+  const branch = event === "SessionStart" && input.cwd ? currentBranch(input.cwd) : null;
+  const recent = repo && branch ? await decisions(db, repo, branch, { role: typeof input.agent_type === "string" ? input.agent_type : role }) : "";
   if (freshStart && repo && cfg.handOver !== false) {
     const h = branch ? await latestHandoff(db, repo, branch, cfg.handoffDays, session) : null;
     if (h) {
@@ -168,7 +175,7 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
     searchable ? `muninn also keeps ${searchable} note(s) and lesson(s) about this work that aren't sent automatically. Before guessing how something here works or runs, look it up with ${via("search_history", `muninn ask "your question"`)}` : "",
     stored ? `muninn keeps ${stored} earlier session(s) in this repo. Look things up instead of guessing when:\n- the engineer refers to past work ("like last time", "the bug we fixed", "what did we decide"): ${via("search_history", `muninn recall "what you're looking for"`)}\n- you're about to change something that was decided or fixed before: ${via("get_related", `muninn related "that decision or fix"`)} shows why it is the way it is and what depends on it${mcp ? "\n- the work involves agent teams, subagents or workflows: the muninn tool get_runs shows how earlier runs went, by role\n- you start, finish or get stuck on a step of the plan, or start other sessions or subagents: the muninn tool plan_note, one plain sentence each (for other agents, when each starts, finishes, is blocked or needs the engineer), so the plan stays current and the engineer can read what's going on without asking you" : ""}` : "",
   ].filter(Boolean).join("\n") || null;
-  if (!out.length && !waiting && !handoff && !plan && !loopHint && !askLine && !askedText) { await log("no_match"); return null; }
+  if (!reminder && !recent && !out.length && !waiting && !handoff && !plan && !loopHint && !askLine && !askedText) { await log("no_match"); return null; }
   const lines: string[] = [];
   if (askedText) lines.push(askedText, "");
   // The plan, the look-it-up reminder and loop warnings are told too: log them, so the page can show all of it.
@@ -177,8 +184,12 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
   if (askLine) await log("sent", undefined, tokens(askLine), "note");
   if (loopHint) lines.push(loopHint, "");
   if (handoff) lines.push(handoff, "");
+  if (recent) { lines.push(recent, ""); await log("sent", undefined, tokens(recent), "records"); }
+  if (reminder) { lines.push(reminder); await log("sent", undefined, tokens(reminder), "note"); }
   if (plan) lines.push(plan, "");
-  if (out.length) lines.push("Lessons the engineer kept in muninn, from earlier sessions:", ...out.map((r) => `- ${r.text}`));
+  const kept = out.filter(r => !r.unchecked), unchecked = out.filter(r => r.unchecked);
+  if (kept.length) lines.push("Lessons the engineer kept in muninn, from earlier sessions:", ...kept.map(r => `- ${r.text}`));
+  if (unchecked.length) lines.push("Lessons added by an agent, not checked yet:", ...unchecked.map(r => `- ${r.text}`));
   if (askLine) lines.push(askLine);
   if (waiting) await db.execute({ sql: "INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)", args: [nudgeKey, ts] });
   if (waiting) lines.push(`muninn has ${waiting} new lesson(s) waiting. If it fits the conversation, mention that the engineer can review them with "muninn review".`);
@@ -272,4 +283,22 @@ export async function catchStanding(db: Client, repo: string | null, session: st
   const id = await createLesson(db, { repo_id: repo, text, source: "own_words", signal: "stated", suggestedScope: "repo", status: "proposed", sessions: 1, last_seen: ts, by: "live" });
   await addEvidence(db, id, [{ tool, session, ts, quote }]);
   return id;
+}
+
+/** Count typed prompts across short-lived hook processes. Four prompts must pass after a reminder. */
+async function nudgeDueForPrompt(db: Client, repo: string | null, session: string, prompt: string) {
+  const rule = prompt.length >= 8 && prompt.length <= 1000 && /\b(don['’]?t|never|always|from now on|stop|that['’]?s wrong|you should|must|required|instead)\b/i.test(prompt);
+  const key = "rule-reminder:" + session;
+  if (!rule) {
+    await db.execute({ sql: "UPDATE meta SET value=value-1 WHERE key=? AND CAST(value AS INTEGER)>0", args: [key] });
+    return false;
+  }
+  // Runs retain the scanner's parent and launch links even when a later prompt looks hand-typed.
+  if (repo && (await db.execute({ sql: `SELECT 1 FROM runs r, json_each(r.data,'$.sessions') s
+    WHERE r.repo_id=? AND json_extract(s.value,'$.id')=?
+    AND (json_extract(s.value,'$.parent_session') IS NOT NULL OR json_extract(s.value,'$.launched_by') IS NOT NULL
+      OR json_extract(s.value,'$.typed')=0) LIMIT 1`, args: [repo, session] })).rows.length) return false;
+  const result = await db.execute({ sql: `INSERT INTO meta(key,value) VALUES (?,4)
+    ON CONFLICT(key) DO UPDATE SET value=CASE WHEN CAST(value AS INTEGER)>0 THEN value-1 ELSE 4 END RETURNING value`, args: [key] });
+  return Number(result.rows[0]?.value) === 4;
 }
