@@ -22,7 +22,8 @@ import { defaultRoute, isPreference, similar, suggestKeyword, usefulKeyword, wor
 import { home, saveSettings, settings } from "../config.js";
 import { syncCursor } from "../deliver/cursor.js";
 import { lessonFileMode, setLessonFile } from "../deliver/local-file.js";
-import { apply, dismiss, listProposals, proposeInstructions, undo } from "../propose/index.js";
+import { review,checkBudget } from "./review.js";
+import { apply, preview, dismiss, listProposals, proposeInstructions, undo } from "../propose/index.js";
 import { repoIdentity } from "../repo/identity.js";
 import { openDb } from "../store/db.js";
 import { addToOlder, applyEdit, combine, decide, dismissEdit, ensureRepo, getLesson, keywordsInUse, listLessons, waitingEdits } from "../store/lessons.js";
@@ -54,7 +55,10 @@ async function lessonDetail(db: Client, id: string) {
   const origin = await originOf(db, { id: l.id, source: l.source, signal: l.signal });
   // Files or folders the lesson names that are no longer in the repo: the lesson may be out of date.
   const missing = (await db.execute({ sql: "SELECT dst_id FROM links WHERE src_id=? AND rel='applies_to' AND how='missing'", args: [l.id] }).catch(() => ({ rows: [] }))).rows.map((r) => String(r.dst_id));
-  return { ...l, missing, worth: worthSentence(l as any, defaultRoute(l).route), preference: isPreference(l), defaults: defaultRoute(l), repo_short: shortRepo(l.repo_id), origin, evidence, triggers, suggested, similar: sim ? { id: sim.lesson.id, text: sim.lesson.text, plain: sim.lesson.plain, status: sim.lesson.status, score: sim.score, scope: sim.lesson.scope, repo_short: shortRepo(sim.lesson.repo_id), role: sim.lesson.role } : null };
+  const toldTools=(await db.execute({sql:"SELECT DISTINCT tool FROM deliveries WHERE lesson_id=? AND outcome='sent'",args:[id]})).rows.map(r=>r.tool);
+  const keptAt=(await db.execute({sql:"SELECT min(changed_at) at FROM lesson_versions WHERE lesson_id=? AND json_extract(snapshot,'$.status')='live'",args:[id]})).rows[0]?.at;
+  const pendingEdit = !!(await db.execute({sql:"SELECT 1 FROM lesson_edits WHERE lesson_id=? AND status='waiting'", args:[id]})).rows.length;
+  return { ...l, toldTools, keptAt, pendingEdit, missing, worth: worthSentence(l as any, defaultRoute(l).route), preference: isPreference(l), defaults: defaultRoute(l), repo_short: shortRepo(l.repo_id), origin, evidence, triggers, suggested, similar: sim ? { id: sim.lesson.id, text: sim.lesson.text, plain: sim.lesson.plain, status: sim.lesson.status, score: sim.score, scope: sim.lesson.scope, repo_short: shortRepo(sim.lesson.repo_id), role: sim.lesson.role } : null };
 }
 
 /** Your first name for the sidebar: git's user.name, else your login on this Mac. */
@@ -78,23 +82,144 @@ async function planView(db: Client, repo: string, branch: string | null) {
 
 /** Whether AI steps are paused for lack of usage: what to say, until when, and the other client the engineer could switch to. */
 function aiState() {
-  const o = aiOut(); if (!o) return null;
+  const o = aiOut();
+  if (!o) return null;
+  const writer = process.env.MUNINN_WRITER || settings().writer;
+  if (writer && writer !== o.provider) return null;
   const other = o.provider === "claude" ? "codex" : "claude";
   return { provider: o.provider, kind: o.kind ?? "usage", words: aiOutWords(o), reason: o.reason, since: o.at, until: o.until, other: findClient(other) ? other : null };
 }
 const routes: Record<string, Handler> = {
+  "GET /api/working": async (db, q) => {
+    const { workingNow, recentNotes } = await import("../plan/live.js");
+    const repo = q.get("repo");
+    const ids = repo ? [repo] : (await db.execute("SELECT id FROM repos")).rows.map((r) => String(r.id));
+    const rows = [];
+    for (const id of ids) {
+      // A role may be waiting on two branches. workingNow normally combines rows with the same role.
+      const active = await workingNow(db, id, null);
+      for (const w of active) rows.push({ ...w, repo: id });
+      for (const n of await recentNotes(db, id)) {
+        if (
+          n.state === "waiting" &&
+          !active.some((w) => w.name === n.who && w.doing === n.text && w.state === "waiting")
+        )
+          rows.push({
+            name: n.who,
+            branch: n.branch,
+            state: n.state,
+            doing: n.text,
+            at: n.at,
+            repo: id,
+            from: "note",
+            kind: "note",
+          });
+      }
+    }
+    return rows.sort((a, b) => b.at.localeCompare(a.at));
+  },
+  "GET /api/branches": async (db, q) => {
+    const repo = q.get("repo");
+    return (
+      await db.execute({
+        sql: `SELECT repo_id,branch,max(at) at FROM (
+      SELECT repo_id,branch,created_at at FROM plan_items WHERE status!='removed'
+      UNION ALL SELECT repo_id,branch,at FROM plan_notes
+      UNION ALL SELECT repo_id,branch,created_at FROM handoffs
+    ) WHERE branch IS NOT NULL ${repo ? "AND repo_id=?" : ""} GROUP BY repo_id,branch ORDER BY at DESC`,
+        args: repo ? [repo] : [],
+      })
+    ).rows;
+  },
+  "GET /api/recent": async (db, q) => {
+    const { listRuns } = await import("../workflow/runs.js");
+    const runs = await listRuns(db, { repo: q.get("repo") || null, teamOnly: false, limit: 30 });
+    const recent = runs
+      .flatMap((r) => r.sessions.map((s) => ({ ...s, repo: r.repo_id, run: r.id })))
+      .sort((a, b) => b.ended_at.localeCompare(a.ended_at))
+      .slice(0, 3);
+    return Promise.all(
+      recent.map(async (s) => ({
+        ...s,
+        told: (
+          await db.execute({
+            sql: "SELECT count(DISTINCT lesson_id) n FROM deliveries WHERE session=? AND outcome='sent'",
+            args: [s.id],
+          })
+        ).rows[0]!.n,
+      })),
+    );
+  },
+  "GET /api/lesson": async (db, q) => {
+    const id = q.get("id") || "";
+    const l = await lessonDetail(db, id);
+    if (!l || l.id !== id) throw new Error("That lesson is gone.");
+    const history = (
+      await db.execute({
+        sql: "SELECT text,why,decided_at FROM lesson_edits WHERE lesson_id=? AND status='applied' ORDER BY decided_at DESC",
+        args: [id],
+      })
+    ).rows;
+    const sessions = (
+      await db.execute({
+        sql: `SELECT d.tool,d.session,min(d.ts) at,
+      max(EXISTS(SELECT 1 FROM evidence e WHERE e.lesson_id=d.lesson_id AND e.session=d.session AND e.seen_at>=d.ts AND e.seen_at>=?)) returned
+      FROM deliveries d WHERE d.lesson_id=? AND d.outcome='sent' AND d.session IS NOT NULL GROUP BY d.tool,d.session ORDER BY at`,
+        args: [l.reviewed_at || l.updated_at, id],
+      })
+    ).rows;
+    const direct = (
+      await db.execute({
+        sql: `SELECT json_extract(snapshot,'$.text') text,changed_at decided_at,
+      lag(json_extract(snapshot,'$.text')) OVER (ORDER BY changed_at,rowid) previous
+      FROM lesson_versions WHERE lesson_id=? ORDER BY changed_at DESC`,
+        args: [id],
+      })
+    ).rows;
+    for (const item of direct)
+      if (
+        item.previous &&
+        item.previous !== item.text &&
+        !history.some(
+          (h) =>
+            h.text === item.text &&
+            Math.abs(Date.parse(String(h.decided_at)) - Date.parse(String(item.decided_at))) < 1000,
+        )
+      )
+        history.push(item);
+    history.sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at)));
+    return {
+      ...l,
+      history,
+      sessionsTold: sessions.map((s) => ({
+        ...s,
+        returned: !["confused", "friction"].includes(l.signal || "") && !!s.returned,
+      })),
+    };
+  },
+  "POST /api/review": async (db, _q, b) => review(db, b),
+  "GET /api/preview": async (db, q) => preview(db, q.get("id") || ""),
   "GET /api/repos": async (db) => (await db.execute("SELECT r.id, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='proposed') + (SELECT count(*) FROM lesson_edits e JOIN lessons l ON l.id=e.lesson_id WHERE l.repo_id=r.id AND l.status='live' AND e.status='waiting') waiting, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='live') live FROM repos r ORDER BY live+waiting DESC, r.id")).rows,
   "GET /api/lessons": async (db, q) => {
-    const repo = q.get("repo") || null; const status = q.get("status") || "proposed";
+    const repo = q.get("repo") || null;
+    const status = q.get("status") || "proposed";
     // Kept lessons for every repo are told here too, wherever they were learned, so they're listed here.
     const rows = await listLessons(db, { repo, status, withAllRepos: status === "live" });
+    if (q.get("batch") === "1")
+      rows.sort((a, b) => b.sessions - a.sessions || (Number(b.wasted_tokens) || 0) - (Number(a.wasted_tokens) || 0));
     const out = [];
     // Waiting for review also holds new wording for kept lessons: the lesson, with the edit as a before and after.
-    if (status === "proposed") for (const e of await waitingEdits(db, repo)) {
-      const l = await lessonDetail(db, e.lesson_id);
-      if (l) out.push({ ...l, edit: { id: e.id, before: e.before, after: e.text, why: e.why, quotes: e.quotes, at: e.updated_at } });
-    }
-    for (const l of rows.slice(0, 200)) out.push(await lessonDetail(db, l.id));
+    if (status === "proposed")
+      for (const e of await waitingEdits(db, repo)) {
+        const l = await lessonDetail(db, e.lesson_id);
+        if (l)
+          out.push({
+            ...l,
+            edit: { id: e.id, before: e.before, after: e.text, why: e.why, quotes: e.quotes, at: e.updated_at },
+          });
+      }
+    const limit = q.get("batch") === "1" ? Math.max(0, 5 - out.length) : q.get("all") === "1" ? rows.length : 200;
+    for (const l of rows.slice(0, limit)) out.push(await lessonDetail(db, l.id));
     return out;
   },
   "GET /api/keywords": async (db, q) => keywordsInUse(db, q.get("repo") || null),
@@ -122,6 +247,10 @@ const routes: Record<string, Handler> = {
     else if (b.action === "keep" || b.action === "save") {
       const keywords = String(b.keywords ?? "").toLowerCase().split(",").map((k) => k.trim()).filter(Boolean);
       const route = String(b.route ?? "none");
+      if(b.budget && route==="always") {
+        const old=(await getLesson(db,id))!;
+        if(!old.always_on)await checkBudget(db,old.scope==="global",old.repo_id,id);
+      }
       await decide(db, id, {
         ...(b.action === "keep" ? { status: "live" as const } : {}),
         ...(typeof b.text === "string" && b.text.trim() ? { text: b.text.trim() } : {}),
@@ -145,6 +274,8 @@ const routes: Record<string, Handler> = {
       id = await addToOlder(db, id, String(b.into ?? ""), typeof b.text === "string" && b.text.trim() ? b.text.trim() : undefined);
     } else if (b.action === "on" || b.action === "off") {
       // The switch: off keeps the lesson but stops agents being told it.
+      const lesson = (await getLesson(db,id))!;
+      if (b.budget && b.action==="on" && lesson.always_on) await checkBudget(db,lesson.scope==="global",lesson.repo_id,id);
       await decide(db, id, { off: b.action === "off" });
     } else throw new Error("Unknown action.");
     await syncCursor(db);
@@ -196,11 +327,13 @@ const routes: Record<string, Handler> = {
   "GET /api/proposals": async (db, q) => {
     const repo = q.get("repo") || null;
     const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+    if(q.get("all")==="1")return listProposals(db,repo,"applied");
     return { waiting: await listProposals(db, repo, "proposed"), applied: (await listProposals(db, repo, "applied")).filter((p) => (p.decided_at ?? "") >= since).slice(0, 5) };
   },
   "POST /api/proposals": async (db, _q, b) => {
     const id = String(b.id ?? "");
-    if (b.action === "apply") return apply(db, id);
+    if (b.action === "apply") return apply(db, id,b.expected);
+    if (b.action === "restore") { await db.execute({sql:"UPDATE proposals SET status='proposed', decided_at=NULL WHERE id=? AND status='dismissed'",args:[id]}); return {ok:true}; }
     if (b.action === "dismiss") { await dismiss(db, id); return { ok: true }; }
     if (b.action === "undo") { await undo(db, id); return { ok: true }; }
     throw new Error("Unknown action.");
@@ -290,7 +423,7 @@ const routes: Record<string, Handler> = {
       other: Number(ev.find((r) => r.day === day && !Number(r.kept))?.n ?? 0),
       kept: Number(keptOn.find((r) => r.day === day)?.n ?? 0),
     }));
-    return { headline: headline(proof), minSessions: PROOF_MIN_SESSIONS, counts: proof.counts, lessons: proof.lessons.map(({ id, text, keptAt, before, after, sent, sessionsSince, outcome, verdict, stale, fix }) => ({ id, text, keptAt, before, after, sent, sessionsSince, outcome, verdict, stale, fix })), fixes: proof.report.fixes, days };
+    return { headline: headline(proof), minSessions: PROOF_MIN_SESSIONS, counts: proof.counts, lessons: proof.lessons.map(({ id, text, keptAt, before, after, sent, sentSessions, sessionsSince, outcome, verdict, stale, fix }) => ({ id, text, keptAt, before, after, sent, sentSessions, sessionsSince, outcome, verdict, stale, fix })), fixes: proof.report.fixes, days };
   },
   // "Make a page to send someone": the same one-page report as muninn report --page, shown in Finder.
   "POST /api/proof-page": async (db, _q, b) => {
@@ -311,7 +444,7 @@ const routes: Record<string, Handler> = {
   // First run: what's on this Mac, then connect, download the model and read every repo, then the top finds.
   "GET /api/firstrun": async (db) => {
     const { logFiles, reposInLogs } = await import("../logs/discover.js");
-    const { installed, codexPresent, codexStartupState } = await import("../commands/install.js");
+    const { installed, codexPresent } = await import("../commands/install.js");
     const f = logFiles(); const repos = reposInLogs();
     const tools = [
       { id: "claude-code", name: "Claude Code", logs: f.claude.length, how: "Told by hooks: at session start, on your prompt, when a command fails" },
@@ -362,6 +495,17 @@ const routes: Record<string, Handler> = {
         out.push({ id, name, on: rules[id].on && !missing, missing, state: missing ? "Rules file missing" : rules[id].on ? how : "Off in this repo" });
       }
     }
+    if (!repo && q.get("summary")==="1") {
+      const {rulesMissing} = await import("../deliver/auto-rules.js");
+      for (const id of ["cursor","antigravity"] as const) {
+        const client = id==="cursor" ? await import("../deliver/cursor.js") : await import("../deliver/antigravity.js");
+        const enabled = await client.enabled(db);
+        const missing = (await Promise.all(enabled.map(r=>rulesMissing(db,r,id).catch(()=>false)))).filter(Boolean).length;
+        const n = enabled.length - missing;
+        out.push({id,name:id==="cursor"?"Cursor":"Antigravity",on:n>0&&!missing,missing:!!missing,
+          state:missing ? `Rules file missing in ${missing} ${missing===1?"repo":"repos"}` : n ? `Working in ${n} ${n===1?"repo":"repos"}` : "Not set up"});
+      }
+    }
     if (codexPresent()) {
       const startup = codexStartupState();
       const delivery = (await db.execute({
@@ -393,6 +537,9 @@ const routes: Record<string, Handler> = {
     let bytes = 0; try { for (const f of readdirSync(home())) { try { const st = statSync(join(home(), f)); if (st.isFile()) bytes += st.size; } catch { /* gone */ } } } catch { /* no home yet */ }
     const shared = repo ? (await (await import("../deliver/team.js")).sharedIn(db, repo)).targets.size > 0 : false;
     return {
+      usage:(await db.execute({sql:"SELECT provider,count(*) calls,sum(cost_usd) cost,count(cost_usd) priced FROM llm_calls WHERE ts>=? GROUP BY provider",args:[new Date(new Date().getFullYear(),new Date().getMonth(),1).toISOString()]})).rows,
+      lastTold: (await db.execute({sql: "SELECT tool,max(ts) at FROM deliveries WHERE outcome='sent' AND lesson_id IS NOT NULL AND (? IS NULL OR repo=?) GROUP BY tool", args:[repo,repo]})).rows,
+      dial:await getDial(db,repo), repoLessons:cfg.repoLessons,sharedLessons:cfg.sharedLessons,
       who: whoAmI(), maxPerDelivery: cfg.maxPerDelivery, tokensPerSession: cfg.tokensPerSession, handOver: cfg.handOver !== false, warnFails: cfg.warnFails !== false,
       writer: process.env.MUNINN_WRITER || cfg.writer || "", writerFromEnv: !!process.env.MUNINN_WRITER, found: { claude: !!findClient("claude"), codex: !!findClient("codex") },
       cost: { calls: Number(c.n ?? 0), usd: c.priced ? Number(c.cost ?? 0) : null, unpriced: Number(c.n ?? 0) - Number(c.priced ?? 0) },
@@ -401,6 +548,8 @@ const routes: Record<string, Handler> = {
   },
   "POST /api/settings": async (_db, _q, b) => {
     const change: Record<string, unknown> = {};
+    if ([5,10,15].includes(b.repoLessons)) change.repoLessons=b.repoLessons;
+    if ([3,5,8].includes(b.sharedLessons)) change.sharedLessons=b.sharedLessons;
     if (typeof b.handOver === "boolean") change.handOver = b.handOver;
     if (typeof b.warnFails === "boolean") change.warnFails = b.warnFails;
     if (b.writer === "" || b.writer === "claude" || b.writer === "codex") change.writer = b.writer;
@@ -525,6 +674,12 @@ async function serveNow(args: string[], want: number) {
     if (req.method === "GET" && url.pathname === "/") {
       if (!same(url.searchParams.get("t") ?? "", token)) return send(403, "Open the link muninn printed in the terminal.", "text/plain");
       return send(200, page().replace("__TOKEN__", token).replace("__REPO__", JSON.stringify(here)), "text/html; charset=utf-8");
+    }
+    if (req.method === "GET" && /^\/(?:tokens\.css|bundle\.css|sn\.css|fonts\/[\w-]+\.woff2)$/.test(url.pathname)) {
+      const file=join(dirname(PAGE_PATH),url.pathname);
+      if(!existsSync(file))return send(404,"Missing asset","text/plain");
+      res.writeHead(200,{"content-type":file.endsWith(".css")?"text/css":"font/woff2"});
+      res.end(readFileSync(file));return;
     }
     if (!same(String(req.headers["x-muninn-token"] ?? ""), token)) return send(403, { error: "Missing token." });
     // The answer as it happens: one JSON line per stage (searching, what was found, writing), then the answer.
