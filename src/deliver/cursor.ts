@@ -27,7 +27,8 @@ export async function cursorRules(db: Client, repo: string, root?: string, role:
     name: `${PREFIX}.mdc`,
     body: `---\ndescription: Lessons kept in muninn for this repo\nalwaysApply: true\n---\n\n# Lessons from muninn\n\n${HEADER}\n\n${always.map((t) => `- ${t}`).join("\n") || "- None yet."}\n\n${ASK}\n`,
   }];
-  const kw = (await db.execute({ sql: "SELECT l.id, lower(t.pattern) p, l.text FROM triggers t JOIN lessons l ON l.id=t.lesson_id WHERE l.status='live' AND l.off=0 AND (l.scope='global' OR l.repo_id=?) AND (l.role IS NULL OR l.role IS ?) AND l.always_on=0 ORDER BY p, l.updated_at", args: [repo, role] })).rows;
+  // An unchecked keyword lesson may reach a hook, but must not change Cursor or Antigravity files.
+  const kw = (await db.execute({ sql: "SELECT l.id, lower(t.pattern) p, l.text FROM triggers t JOIN lessons l ON l.id=t.lesson_id WHERE l.status='live' AND l.off=0 AND (l.added_by IS NOT 'agent' OR l.checked_at IS NOT NULL) AND (l.scope='global' OR l.repo_id=?) AND (l.role IS NULL OR l.role IS ?) AND l.always_on=0 ORDER BY p, l.updated_at", args: [repo, role] })).rows;
   const groups = new Map<string, string[]>();
   for (const r of kw) { if (dup(r.id)) continue; const p = String(r.p); if (!groups.has(p)) groups.set(p, []); groups.get(p)!.push(String(r.text)); }
   for (const [p, texts] of groups) {

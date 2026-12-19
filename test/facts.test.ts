@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { askData } from "../src/commands/ask.js";
 import { callTool } from "../src/mcp/server.js";
 import { openDb } from "../src/store/db.js";
-import { addEvidence, createLesson, ensureRepo, getLesson, listLessons } from "../src/store/lessons.js";
+import { addEvidence, createLesson, ensureRepo, listLessons } from "../src/store/lessons.js";
 import { fakeEmbed, useHome } from "./helpers.js";
 
 const MIGRATION = readFileSync(join(__dirname, "../src/store/migrations/030_facts.sql"), "utf8");
@@ -21,12 +21,12 @@ describe("facts", () => {
     const noNote = await createLesson(db, { repo_id: "shop", text: "Something turned down.", source: "inferred", signal: "noticed", kind: "note", status: "rejected", by: "t" });
     await addEvidence(db, waitingNote, [q]);
     await db.executeMultiple(MIGRATION);
-    expect((await getLesson(db, waitingNote))!.status).toBe("fact");
-    expect((await getLesson(db, waitingRule))!.status).toBe("proposed");
-    expect((await getLesson(db, keptNote))!.status).toBe("live");
-    expect((await getLesson(db, noNote))!.status).toBe("rejected");
+    // Inspect migration 030 directly. Current store readers also select columns added by later migrations.
+    const rows = (await db.execute("SELECT id,status FROM lessons WHERE repo_id='shop'")).rows;
+    expect(Object.fromEntries(rows.map(r => [r.id, r.status]))).toEqual({
+      [waitingNote]: "fact", [waitingRule]: "proposed", [keptNote]: "live", [noNote]: "rejected",
+    });
     expect((await db.execute({ sql: "SELECT count(*) n FROM evidence WHERE lesson_id=?", args: [waitingNote] })).rows[0]!.n).toBe(1);
-    expect((await listLessons(db, { repo: "shop", status: "proposed" })).map((l) => l.id)).toEqual([waitingRule]);
   });
 
   it("are found by search and Ask, and never listed as waiting", async () => {

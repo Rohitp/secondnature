@@ -36,7 +36,7 @@ const meta = (repo: string) => `team:${repo}`;
 /** The lessons to share: every-session ones first, then keyword ones, within the limits. */
 export async function teamLessons(db: Client, repo: string): Promise<TeamLesson[]> {
   const rows = (await db.execute({ sql: `SELECT l.id, l.text, l.always_on, (SELECT min(lower(pattern)) FROM triggers t WHERE t.lesson_id=l.id) kw
-    FROM lessons l WHERE l.status='live' AND l.off=0 AND l.scope='repo' AND l.repo_id=? AND l.role IS NULL AND l.kind='rule'
+    FROM lessons l WHERE l.status='live' AND (l.added_by IS NOT 'agent' OR l.checked_at IS NOT NULL) AND l.off=0 AND l.scope='repo' AND l.repo_id=? AND l.role IS NULL AND l.kind='rule'
     ORDER BY l.always_on DESC, coalesce(l.reviewed_at, l.updated_at)`, args: [repo] })).rows;
   const out: TeamLesson[] = []; let words = 0;
   for (const r of rows) {

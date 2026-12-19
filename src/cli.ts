@@ -14,7 +14,9 @@ const USAGE = `muninn: lessons that carry across coding sessions
                                 Fold waiting suggestions that repeat or add to another lesson
   muninn review                 Review lessons that are waiting
   muninn add "text" [--always-on] [--trigger word] [--global]
-  muninn list [--all] [--status proposed|live|fact|rejected|retired]
+  muninn list [--all] [--added] [--status proposed|live|fact|rejected|retired]
+  muninn check <id>             Keep an agent-added lesson as written
+  muninn remove <id>            Remove an unchecked agent-added lesson
   muninn show <id>
   muninn edit <id> [--text "..."] [--always-on|--not-always-on] [--trigger word] [--global|--repo-scope]
   muninn retire <id>
@@ -59,7 +61,7 @@ const USAGE = `muninn: lessons that carry across coding sessions
   muninn export [file]
   muninn purge --yes`;
 
-const CHANGES = new Set(["learn", "review", "add", "edit", "retire", "keep", "reject", "share"]);
+const CHANGES = new Set(["learn", "review", "add", "edit", "check", "remove", "retire", "keep", "reject", "share"]);
 
 /**
  * muninn share [--only claude,agents,copilot,cursor,antigravity]   Write this repo's lessons into the repo, for the team
@@ -199,6 +201,7 @@ async function main() {
     case "add": return (await import("./commands/lessons.js")).add(args);
     case "list": return (await import("./commands/lessons.js")).list(args);
     case "show": return (await import("./commands/lessons.js")).show(args);
+    case "check": case "remove": return (await import("./commands/lessons.js")).checkAdded(args, cmd);
     case "edit": return (await import("./commands/lessons.js")).edit(args);
     case "retire": return (await import("./commands/lessons.js")).retire(args);
     case "export": return (await import("./commands/lessons.js")).exportLessons(args);

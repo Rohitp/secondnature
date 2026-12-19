@@ -1,8 +1,11 @@
 import type { Client } from "@libsql/client";
 import { randomUUID } from "node:crypto";
 
-export type Lesson = { wasted_tokens?: number | null; role: string | null; why: string | null; off: number; plain: string | null; kind: string; suggested_keywords: string | null; suggested_scope: string | null; updated_at: string; id: string; repo_id: string | null; scope: string; text: string; source: string; signal: string | null; status: string; sessions: number; last_seen: string | null; reviewed_at: string | null; first_shown_at: string | null; news_to_engineer: number | null; edited_by_person: number; always_on: number };
-const COLS = "wasted_tokens,role,why,off,plain,kind,suggested_keywords,suggested_scope,updated_at,id,repo_id,scope,text,source,signal,status,sessions,last_seen,reviewed_at,first_shown_at,news_to_engineer,edited_by_person,always_on";
+type Store = Pick<Client, "execute">;
+export const CLOSE = 0.75;
+export const BLOCKED = 0.98;
+export type Lesson = { added_by?: string | null; agent_name?: string | null; checked_at?: string | null; requested_when?: string | null; wasted_tokens?: number | null; role: string | null; why: string | null; off: number; plain: string | null; kind: string; suggested_keywords: string | null; suggested_scope: string | null; updated_at: string; id: string; repo_id: string | null; scope: string; text: string; source: string; signal: string | null; status: string; sessions: number; last_seen: string | null; reviewed_at: string | null; first_shown_at: string | null; news_to_engineer: number | null; edited_by_person: number; always_on: number };
+const COLS = "added_by,agent_name,checked_at,requested_when,wasted_tokens,role,why,off,plain,kind,suggested_keywords,suggested_scope,updated_at,id,repo_id,scope,text,source,signal,status,sessions,last_seen,reviewed_at,first_shown_at,news_to_engineer,edited_by_person,always_on";
 const now = () => new Date().toISOString();
 
 export async function ensureRepo(db: Client, id: string, path: string) {
@@ -16,23 +19,23 @@ export async function ensureRepo(db: Client, id: string, path: string) {
   const paths = row ? (JSON.parse(String(row.paths)) as string[]) : [];
   if (paths[0] && paths[0] !== main && mainFolder(paths[0]) === main) await db.execute({ sql: "UPDATE repos SET paths=? WHERE id=?", args: [JSON.stringify([main, ...paths.filter((p) => p !== main && mainFolder(p) !== main)]), id] });
 }
-async function version(db: Client, id: string, by: string) {
+async function version(db: Store, id: string, by: string) {
   const l = await getLesson(db, id);
   const triggers = (await db.execute({ sql: "SELECT pattern FROM triggers WHERE lesson_id=?", args: [id] })).rows.map((r) => r.pattern);
   await db.execute({ sql: "INSERT INTO lesson_versions (id,lesson_id,snapshot,changed_by,changed_at) VALUES (?,?,?,?,?)", args: [randomUUID(), id, JSON.stringify({ ...l, triggers }), by, now()] });
 }
-export async function createLesson(db: Client, l: { repo_id: string | null; scope?: string; text: string; source: string; signal?: string | null; suggestedScope?: string; kind?: "rule" | "note"; suggestedKeywords?: string[]; status: string; sessions?: number; last_seen?: string | null; vector?: Float32Array; by: string; reviewed?: boolean; wasted?: number; why?: string; role?: string }) {
+export async function createLesson(db: Store, l: { repo_id: string | null; scope?: string; text: string; source: string; signal?: string | null; suggestedScope?: string; kind?: "rule" | "note"; suggestedKeywords?: string[]; status: string; sessions?: number; last_seen?: string | null; vector?: Float32Array; by: string; reviewed?: boolean; wasted?: number; agent?: { who: string; when: string }; why?: string; role?: string }) {
   const id = randomUUID(); const t = now();
   const vec = l.vector ? `[${[...l.vector].join(",")}]` : null;
   await db.execute({
-    sql: `INSERT INTO lessons (id,repo_id,scope,text,source,signal,suggested_scope,kind,suggested_keywords,status,sessions,last_seen,reviewed_at,embedding,created_at,updated_at,wasted_tokens,why,role) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,${vec ? "vector32(?)" : "NULL"},?,?,?,?,?)`,
-    args: [id, l.repo_id, l.scope ?? (l.repo_id ? "repo" : "global"), l.text, l.source, l.signal ?? null, l.suggestedScope ?? null, l.kind ?? "rule", l.suggestedKeywords?.length ? JSON.stringify(l.suggestedKeywords) : null, l.status, l.sessions ?? 0, l.last_seen ?? null, l.reviewed ? t : null, ...(vec ? [vec] : []), t, t, l.wasted ?? null, l.why ?? null, l.role ?? null],
+    sql: `INSERT INTO lessons (id,repo_id,scope,text,source,signal,suggested_scope,kind,suggested_keywords,status,sessions,last_seen,reviewed_at,embedding,created_at,updated_at,wasted_tokens,why,role,added_by,agent_name,requested_when) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,${vec ? "vector32(?)" : "NULL"},?,?,?,?,?,?,?,?)`,
+    args: [id, l.repo_id, l.scope ?? (l.repo_id ? "repo" : "global"), l.text, l.source, l.signal ?? null, l.suggestedScope ?? null, l.kind ?? "rule", l.suggestedKeywords?.length ? JSON.stringify(l.suggestedKeywords) : null, l.status, l.sessions ?? 0, l.last_seen ?? null, l.reviewed ? t : null, ...(vec ? [vec] : []), t, t, l.wasted ?? null, l.why ?? null, l.role ?? null, l.agent ? "agent" : null, l.agent?.who ?? null, l.agent?.when ?? null],
   });
   await db.execute({ sql: "INSERT INTO lessons_fts (lesson_id,text) VALUES (?,?)", args: [id, l.text] });
   await version(db, id, l.by);
   return id;
 }
-export async function getLesson(db: Client, id: string): Promise<Lesson | null> {
+export async function getLesson(db: Store, id: string): Promise<Lesson | null> {
   const r = await db.execute({ sql: `SELECT ${COLS} FROM lessons WHERE id=? OR id LIKE ?`, args: [id, `${id}%`] });
   return (r.rows[0] as unknown as Lesson) ?? null;
 }
@@ -50,7 +53,7 @@ export async function lessonVectors(db: Client, repo: string, opts: { withGlobal
   const r = await db.execute({ sql: `SELECT id,status,text,role,vector_extract(embedding) v FROM lessons WHERE ${where} AND embedding IS NOT NULL`, args: [repo] });
   return r.rows.map((x) => ({ id: String(x.id), status: String(x.status), text: String(x.text), role: x.role == null ? null : String(x.role), vector: x.v ? Float32Array.from(JSON.parse(String(x.v))) : null }));
 }
-export async function addEvidence(db: Client, id: string, quotes: { tool: string; session: string; ts: string; quote: string }[]) {
+export async function addEvidence(db: Store, id: string, quotes: { tool: string; session: string; ts: string; quote: string }[]) {
   for (const q of quotes) await db.execute({ sql: "INSERT OR IGNORE INTO evidence (lesson_id,tool,session,seen_at,quote) VALUES (?,?,?,?,?)", args: [id, q.tool, q.session, q.ts, q.quote] });
 }
 export async function touchSeen(db: Client, id: string, sessions: number, last: string) {
@@ -60,8 +63,11 @@ export async function markShown(db: Client, id: string) {
   await db.execute({ sql: "UPDATE lessons SET first_shown_at=coalesce(first_shown_at,?) WHERE id=?", args: [now(), id] });
 }
 /** A person's decision. Agents and scans never call this. */
-export async function decide(db: Client, id: string, d: { status?: "live" | "rejected" | "retired"; text?: string; news?: boolean; alwaysOn?: boolean; global?: boolean; triggers?: string[]; off?: boolean; role?: string | null }) {
+export async function decide(db: Store, id: string, d: { status?: "live" | "rejected" | "retired"; text?: string; news?: boolean; alwaysOn?: boolean; global?: boolean; triggers?: string[]; off?: boolean; role?: string | null }, applyingEdit = false) {
   const sets = ["updated_at=?", "reviewed_at=?"]; const t = now(); const args: (string | number)[] = [t, t];
+  if (d.status === "live" || d.text !== undefined || d.global !== undefined || d.alwaysOn !== undefined || d.triggers || d.role !== undefined) {
+    sets.push("checked_at=CASE WHEN added_by='agent' THEN coalesce(checked_at,?) ELSE checked_at END"); args.push(t);
+  }
   if (d.status) { sets.push("status=?"); args.push(d.status); }
   // New text makes the plain line and questions stale. The next learn, or the UI, writes them again.
   if (d.text !== undefined) { sets.push("text=?", "edited_by_person=1", "plain=NULL"); args.push(d.text); }
@@ -73,6 +79,8 @@ export async function decide(db: Client, id: string, d: { status?: "live" | "rej
   if (d.role !== undefined) { sets.push("role=?"); args.push((d.role ?? "").trim().toLowerCase() || null as unknown as string); }
   await db.execute({ sql: `UPDATE lessons SET ${sets.join(",")} WHERE id=?`, args: [...args, id] });
   if (d.text !== undefined) {
+    if (!applyingEdit) await db.execute({ sql: `INSERT INTO lesson_edits(id,lesson_id,text,by,status,created_at,updated_at,decided_at)
+      SELECT ?,id,?,'person','applied',?,?,? FROM lessons WHERE id=? AND added_by='agent'`, args: [randomUUID(), d.text, t, t, t, id] });
     await db.execute({ sql: "DELETE FROM lessons_fts WHERE lesson_id=?", args: [id] });
     await db.execute({ sql: "INSERT INTO lessons_fts (lesson_id,text) VALUES (?,?)", args: [id, d.text] });
     await db.execute({ sql: "DELETE FROM lesson_questions WHERE lesson_id=?", args: [id] });
@@ -164,7 +172,7 @@ export async function addToOlder(db: Client, newId: string, olderId: string, tex
 }
 
 /** New wording for a lesson nobody has kept yet (a waiting suggestion or a fact): applied at once, no review needed. */
-export async function reword(db: Client, id: string, text: string, by: string, vector?: Float32Array) {
+export async function reword(db: Store, id: string, text: string, by: string, vector?: Float32Array) {
   await db.execute({ sql: "UPDATE lessons SET text=?, plain=NULL, updated_at=? WHERE id=?", args: [text, now(), id] });
   if (vector) await db.execute({ sql: "UPDATE lessons SET embedding=vector32(?) WHERE id=?", args: [`[${[...vector].join(",")}]`, id] });
   await db.execute({ sql: "DELETE FROM lessons_fts WHERE lesson_id=?", args: [id] });
@@ -184,7 +192,7 @@ export type Quote = { tool: string; session: string; ts: string; quote: string }
 export type LessonEdit = { id: string; lesson_id: string; text: string; why: string | null; quotes: Quote[]; by: string; status: string; created_at: string; updated_at: string };
 const editRow = (r: Record<string, unknown>): LessonEdit => ({ id: String(r.id), lesson_id: String(r.lesson_id), text: String(r.text), why: r.why == null ? null : String(r.why), quotes: JSON.parse(String(r.quotes ?? "[]")), by: String(r.by), status: String(r.status), created_at: String(r.created_at), updated_at: String(r.updated_at) });
 /** The edit waiting on a lesson, if any. */
-export async function waitingEdit(db: Client, lessonId: string): Promise<LessonEdit | null> {
+export async function waitingEdit(db: Store, lessonId: string): Promise<LessonEdit | null> {
   const r = (await db.execute({ sql: "SELECT * FROM lesson_edits WHERE lesson_id=? AND status='waiting' ORDER BY updated_at DESC LIMIT 1", args: [lessonId] })).rows[0];
   return r ? editRow(r as Record<string, unknown>) : null;
 }
@@ -197,7 +205,7 @@ export async function getEdit(db: Client, id: string): Promise<LessonEdit | null
  * Suggests new wording for a kept lesson, from a new suggestion that adds to it. Nothing changes for agents until
  * the engineer applies it. One edit waits per lesson: a later one takes its place, and keeps the quotes of both.
  */
-export async function proposeEdit(db: Client, lessonId: string, e: { text: string; why?: string | null; quotes: Quote[]; by: string }): Promise<string> {
+export async function proposeEdit(db: Store, lessonId: string, e: { text: string; why?: string | null; quotes: Quote[]; by: string }): Promise<string> {
   const old = await waitingEdit(db, lessonId); const t = now();
   if (old) {
     const seen = new Set(old.quotes.map((q) => `${q.session}\u0000${q.quote}`));
@@ -218,7 +226,10 @@ export async function waitingEdits(db: Client, repo: string | null): Promise<(Le
 export async function applyEdit(db: Client, editId: string): Promise<string> {
   const e = await getEdit(db, editId);
   if (!e || e.status !== "waiting") throw new Error("That edit isn't waiting any more.");
-  await decide(db, e.lesson_id, { text: e.text });
+  const target = await getLesson(db, e.lesson_id);
+  if (target?.status !== "live") throw new Error("This lesson is no longer live.");
+  await decide(db, e.lesson_id, { text: e.text }, true);
+  await addEvidence(db, e.lesson_id, e.quotes);
   await db.execute({ sql: "UPDATE lesson_edits SET status='applied', decided_at=? WHERE id=?", args: [now(), e.id] });
   return e.lesson_id;
 }

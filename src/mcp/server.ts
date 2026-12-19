@@ -10,18 +10,19 @@ import { currentBranch } from "../handoff/handoff.js";
 import { getPlan, planMarkdown } from "../plan/plan.js";
 import { repoIdentity } from "../repo/identity.js";
 import { openDb } from "../store/db.js";
-import { createLesson } from "../store/lessons.js";
+import { ensureRepo } from "../store/lessons.js";
+import { addLesson } from "../store/agent-lessons.js";
+import { decisions, kinds, record } from "../store/records.js";
 import { recordQuery, toolFromClient } from "../store/queries.js";
 
 /**
  * muninn as an MCP server, so you can ask about your own work from any chat with Claude (the desktop app,
- * Claude Code, Cursor): what was decided, what was done, how something was solved before. It reads what muninn
- * keeps; the one thing it writes is a suggested lesson, which waits for your review like any other.
+ * Claude Code, Cursor): what was decided, what was done, how something was solved before. Agents can also record decisions and lessons.
  */
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const repoArg = { type: "string", description: "A repo's name as muninn lists it (for example \"servanda\"). Leave out for the repo the chat is running in, if any, else all repos." };
 // Each description opens with when to call it, in the moments an agent is in, because that's what makes an agent reach
-// for a tool: "the engineer says 'last time'", not "searches the history". All are local and fast; only three write anything.
+// for a tool: "the engineer says 'last time'", not "searches the history". All are local and fast; writes are marked below.
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
 export const TOOLS = [
   {
@@ -48,14 +49,14 @@ export const TOOLS = [
   {
     name: "get_plan",
     title: "The branch's plan",
-    description: "Use this when deciding what to do next on a branch, or before changing direction: the branch's goal, where it stands, what's next, the decisions made along the way (with dates, so you don't undo one), and what's done. Kept by muninn from the engineer's sessions. As you work from it, call plan_note when you start a step, finish one, make a decision or get stuck, so the plan stays current.",
+    description: "Use this when deciding what to do next on a branch, or before changing direction: the branch's goal, where it stands, what's next, the decisions made along the way (with dates, so you don't undo one), and what's done. Kept by muninn from the engineer's sessions. As you work from it, call plan_note when you start a step, finish one or get stuck, so the plan stays current.",
     inputSchema: { type: "object", properties: { repo: repoArg, branch: { type: "string", description: "Branch name. Leave out for the branch checked out, else main." } } },
     annotations: READ,
   },
   {
     name: "list_lessons",
     title: "Lessons the engineer kept",
-    description: "Use this when you're unsure how the engineer wants something done here (conventions, workflow, how to explain things), or when they ask what agents are told. Lists the lessons the engineer kept for coding agents: the instruction, why it was kept, when agents are told it (every session, on a keyword, or only when searched, so some you were never told), the role it's for, and whether it has worked. Also the suggestions waiting for their review.",
+    description: "Use this when you're unsure how the engineer wants something done here (conventions, workflow, how to explain things), or when they ask what agents are told. Lists lessons for coding agents, including ones added by agents that still need checking: the instruction, why it was kept, when agents are told it (every session, on a keyword, or only when searched, so some you were never told), the role it's for, and whether it has worked. Also the suggestions waiting for their review.",
     inputSchema: { type: "object", properties: { repo: repoArg, all_repos: { type: "boolean" }, waiting: { type: "boolean", description: "Only the suggestions waiting for review." } } },
     annotations: READ,
   },
@@ -88,12 +89,28 @@ export const TOOLS = [
     annotations: READ,
   },
   {
-    name: "suggest_lesson",
-    title: "Suggest a lesson",
-    description: "Use this when the engineer says something should be remembered for future agents (\"remember that…\", \"from now on…\", \"agents should always…\"), or corrects you on something a future agent would get wrong too. It goes into the engineer's review queue; nothing reaches an agent until they keep it. Write it as an instruction to an agent, in one or two plain sentences.",
-    inputSchema: { type: "object", properties: { text: { type: "string" }, repo: repoArg, everywhere: { type: "boolean", description: "True if it applies in every repo, like how to explain things." } }, required: ["text"] },
+    name: "record", title: "Record what later agents need to know",
+    description: "Use this when a decision is made, the engineer corrects something, something breaks and you find why, or the engineer answers a question. Record what later agents on this branch need to know and why. Use repo scope for all branches.",
+    inputSchema: { type: "object", properties: {
+      kind: { type: "string", enum: kinds }, text: { type: "string" }, why: { type: "string" },
+      who: { type: "string", description: "Your name or role." }, quote: { type: "string", description: "The engineer's exact words, if any." },
+      roles: { type: "array", items: { type: "string" } }, scope: { type: "string", enum: ["branch", "repo"], default: "branch" },
+      repo: repoArg, branch: { type: "string" },
+    }, required: ["kind", "text", "why", "who"] },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
+  ...["add_lesson", "suggest_lesson"].map(name => ({
+    name, title: name === "add_lesson" ? "Add a lesson" : "Suggest a lesson",
+    description: "Use this for a lasting rule or correction. Write an instruction to a future agent and say why. Quote only the engineer's own words, never your inference. Muninn decides whether agents can use it now or the engineer needs to review it first.",
+    inputSchema: { type: "object", properties: {
+      text: { type: "string" }, why: { type: "string" }, quote: { type: "string" },
+      when: { type: "string", enum: ["every_session", "keyword", "searched"] },
+      keywords: { type: "array", items: { type: "string" } }, scope: { type: "string", enum: ["repo", "everywhere"] },
+      role: { type: "string", description: "Which role should hear it, if only one." }, who: { type: "string", description: "Your name or role." },
+      repo: repoArg, ...(name === "suggest_lesson" ? { everywhere: { type: "boolean" } } : {}),
+    }, required: name === "suggest_lesson" ? ["text"] : ["text", "why", "when", "scope", "who"] },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  })),
   {
     name: "plan_note",
     title: "Say what an agent is doing now",
@@ -127,8 +144,9 @@ export const MCP_INSTRUCTIONS = [
   "- The engineer refers to earlier work (\"last time\", \"we decided\", \"why did we\"), or you're about to retry a fix that may have failed before: search_history, then open_results for the matches you need.",
   "- Unsure how the engineer wants something done: list_lessons.",
   "- About to undo something decided on purpose: get_related.",
-  "- They ask for something to be remembered: suggest_lesson (they review it first).",
-  "- Working from the plan: plan_note when you start a step, finish one, make a decision or get stuck, one plain sentence each. Running other agents (sessions you started, subagents, workflows): also when each one starts, finishes, is blocked or needs the engineer. The engineer reads these in the plan, and done notes update its next steps.",
+  "- When a decision, correction, cause of a failure or answer matters to later agents on this branch, save it with record.",
+  "- For a lasting rule, use add_lesson. Quote the engineer exactly if they stated it. Muninn tells you whether it applies now or waits for review.",
+  "- Working from the plan: plan_note when you start a step, finish one or get stuck, one plain sentence each. Running other agents (sessions you started, subagents, workflows): also when each one starts, finishes, is blocked or needs the engineer. The engineer reads these in the plan, and done notes update its next steps.",
 ].join("\n");
 type Args = Record<string, unknown>;
 /** The installed package's version, for the server's own info. */
@@ -182,7 +200,7 @@ async function lookUp(db: Client, id: string): Promise<string | null> {
   }
   return null;
 }
-export async function callTool(db: Client, name: string, a: Args, embed: () => Promise<Embed | null>, found: Found = []): Promise<string> {
+export async function callTool(db: Client, name: string, a: Args, embed: () => Promise<Embed | null>, found: Found = [], tool = "agent"): Promise<string> {
   if (name === "list_repos") {
     const rows = (await db.execute("SELECT r.id, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='live') kept, (SELECT count(*) FROM lessons l WHERE l.repo_id=r.id AND l.status='proposed') waiting, (SELECT count(DISTINCT session) FROM chunks c WHERE c.repo_id=r.id AND c.tool!='plan') sessions FROM repos r ORDER BY r.id")).rows;
     for (const r of rows) found.push({ kind: "repo", id: String(r.id) });
@@ -214,16 +232,23 @@ export async function callTool(db: Client, name: string, a: Args, embed: () => P
     }
     return out.join("\n\n");
   }
-  if (name === "get_plan") {
+  const session = process.env.CLAUDE_CODE_SESSION_ID ?? process.env.CODEX_THREAD_ID ?? null;
+  if (["record", "add_lesson", "suggest_lesson"].includes(name) && repo && !a.repo) await ensureRepo(db, repo, process.cwd());
+  if (name === "record" || name === "get_plan") {
     if (!repo) throw new Error("Say which repo: the chat isn't running inside one.");
     const branch = typeof a.branch === "string" && a.branch ? a.branch : (currentBranch(process.cwd()) && repoIdentity(process.cwd()) === repo ? currentBranch(process.cwd())! : "main");
+    if (name === "record") {
+      const message = await record(db, repo, branch, a, tool, session);
+      found.push({ kind: "plan", id: `${repo}#${branch}` });
+      return message;
+    }
     const plan = await getPlan(db, repo, branch);
     found.push({ kind: "plan", id: `${repo}#${branch}` });
     const { workingNow, workingLines } = await import("../plan/live.js");
     const working = await workingNow(db, repo, branch).then(workingLines).catch(() => []);
     const { getHistory } = await import("../plan/history.js");
     const outcomes = await getHistory(db, repo, branch).then((h) => h.outcomes.map((o) => ({ title: o.title, result: o.result, ref: o.ref, at: o.at, stepIds: o.steps.map((x) => x.id) }))).catch(() => null);
-    return planMarkdown(plan, repo.split("/").pop() ?? repo, branch, working, Date.now(), outcomes);
+    return [planMarkdown(plan, repo.split("/").pop() ?? repo, branch, working, Date.now(), outcomes), await decisions(db, repo, branch)].filter(Boolean).join("\n\n");
   }
   if (name === "plan_note") {
     if (!repo) throw new Error("Say which repo: the chat isn't running inside one.");
@@ -247,14 +272,13 @@ export async function callTool(db: Client, name: string, a: Args, embed: () => P
     return text;
   }
   if (name === "get_week") return insightsText(await insightsData(db, repo, typeof a.days === "number" ? a.days : 7));
-  if (name === "suggest_lesson") {
-    const text = String(a.text ?? "").trim();
-    if (text.length < 8) throw new Error("Write the lesson as a sentence or two.");
-    const global = a.everywhere === true;
-    if (!repo && !global) throw new Error("Say which repo it's for, or set everywhere.");
-    const id = await createLesson(db, { repo_id: global ? null : repo, scope: global ? "global" : "repo", text: text.slice(0, 1000), source: "own_words", status: "proposed", suggestedScope: global ? "global" : "repo", by: "mcp" });
-    found.push({ kind: "lesson", id });
-    return `Added to the engineer's suggestions (${id.slice(0, 8)}). Nothing reaches an agent until they keep it in muninn ui or with "muninn review".`;
+  if (name === "add_lesson" || name === "suggest_lesson") {
+    const args = name === "suggest_lesson" ? { who: tool, why: "Suggested by an agent.", when: "searched", ...a,
+      scope: a.everywhere === true ? "everywhere" : a.scope ?? "repo" } : a;
+    const { quoteTyped } = await import("../store/quote-check.js");
+    const result = await addLesson(db, repo, args, embed, tool, session, (q) => quoteTyped(session, q) === true);
+    found.push({ kind: "lesson", id: result.id });
+    return `${result.message} [${result.id.slice(0, 8)}]`;
   }
   if (name === "review_lesson") {
     const said = String(a.engineer_said ?? "").trim();
@@ -366,7 +390,7 @@ export async function lessonsText(db: Client, repo: string | null, waitingOnly: 
   const { reportData } = await import("../commands/report.js");
   const { roleEffects } = await import("../workflow/effect.js");
   const where = repo ? "AND (l.repo_id=? OR l.scope='global')" : "";
-  const rows = (await db.execute({ sql: `SELECT l.id,l.text,l.kind,l.status,l.always_on,l.role,l.why,l.scope,l.repo_id,(SELECT group_concat(pattern, ', ') FROM triggers t WHERE t.lesson_id=l.id) kw FROM lessons l WHERE l.off=0 AND l.status IN (${waitingOnly ? "'proposed'" : "'live','proposed'"}) ${where} ORDER BY l.status DESC, l.updated_at DESC LIMIT 60`, args: repo ? [repo] : [] })).rows;
+  const rows = (await db.execute({ sql: `SELECT l.id,l.text,l.kind,l.status,l.added_by,l.checked_at,l.always_on,l.role,l.why,l.scope,l.repo_id,(SELECT group_concat(pattern, ', ') FROM triggers t WHERE t.lesson_id=l.id) kw FROM lessons l WHERE l.off=0 AND l.status IN (${waitingOnly ? "'proposed'" : "'live','proposed'"}) ${where} ORDER BY l.status DESC, l.updated_at DESC LIMIT 60`, args: repo ? [repo] : [] })).rows;
   for (const r of rows) found.push({ kind: r.kind === "note" ? "note" : "lesson", id: String(r.id) });
   if (!rows.length && !(await (await import("../store/lessons.js")).waitingEdits(db, repo)).length) return waitingOnly ? "No suggestions are waiting." : `No lessons${repo ? ` for ${short(repo)}` : ""} yet.`;
   const verdict = new Map((await reportData(db, repo)).lessons.map((l) => [l.id, l.verdict]));
@@ -382,7 +406,7 @@ export async function lessonsText(db: Client, repo: string | null, waitingOnly: 
   const line = (r: Record<string, unknown>) => {
     const when = r.status === "proposed" ? "waiting for review" : r.always_on ? "told every session" : r.kw ? `told when "${r.kw}" comes up` : "only when searched";
     const where = r.scope === "global" ? "every repo" : repo ? null : short(String(r.repo_id));
-    return `- [${String(r.id).slice(0, 8)}] ${String(r.text).slice(0, 400)}\n  (${[when, r.role ? `for the ${r.role} only` : null, where].filter(Boolean).join(", ")})${r.why ? `\n  Why: ${r.why}` : ""}${verdict.get(String(r.id)) ? `\n  How it's doing: ${verdict.get(String(r.id))}` : ""}${close.get(String(r.id)) ? `\n  ${close.get(String(r.id))}` : ""}`;
+    return `- [${String(r.id).slice(0, 8)}] ${String(r.text).slice(0, 400)}\n  (${[when, r.added_by === "agent" && !r.checked_at && r.status === "live" ? "added by an agent, not checked yet" : null, r.role ? `for the ${r.role} only` : null, where].filter(Boolean).join(", ")})${r.why ? `\n  Why: ${r.why}` : ""}${verdict.get(String(r.id)) ? `\n  How it's doing: ${verdict.get(String(r.id))}` : ""}${close.get(String(r.id)) ? `\n  ${close.get(String(r.id))}` : ""}`;
   };
   const kept = rows.filter((r) => r.status === "live"), waiting = rows.filter((r) => r.status === "proposed");
   // New wording suggested for kept lessons, from later sessions: reviewed by the edit's id.
@@ -418,7 +442,7 @@ export async function serveMcp() {
       else if (m.method === "tools/call") {
         const name = String(m.params?.name), args = (m.params?.arguments ?? {}) as Args, found: Found = [], t0 = Date.now();
         let answer: string;
-        try { answer = await callTool(db, name, args, embed, found); reply({ content: [{ type: "text", text: answer }] }); }
+        try { answer = await callTool(db, name, args, embed, found, client); reply({ content: [{ type: "text", text: answer }] }); }
         catch (e) { answer = `Error: ${e instanceof Error ? e.message : String(e)}`; reply({ content: [{ type: "text", text: answer.slice(7) }], isError: true }); }
         // The log of agents' questions: what was asked, where, and what it found.
         const repo = await resolveRepo(db, args).catch(() => null);
