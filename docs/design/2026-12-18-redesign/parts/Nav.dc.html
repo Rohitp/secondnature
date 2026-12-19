@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Side nav</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>body{margin:0}</style>
+</helmet>
+<nav class="sn-nav th" aria-label="secondnature">
+<a class="sn-brand" href="Main.dc.html">secondnature <span class="th-mono">muninn</span></a>
+<label class="sn-scope"><span class="th-cap">Showing</span>
+<select aria-label="Repos shown"><option>All repos</option><option>shop-api</option><option>web-app</option></select>
+</label>
+<div class="sn-nav__list">
+<sc-for list="{{items}}" as="it" hint-placeholder-count="5">
+<a class="sn-nav__item" href="{{it.href}}" aria-current="{{it.cur}}"><span>{{it.label}}</span><sc-if value="{{it.flag}}" hint-placeholder-val="{{ false }}"><span class="sn-flag">{{it.flag}}</span></sc-if><sc-if value="{{it.kbd}}" hint-placeholder-val="{{ false }}"><span class="th-kbd">⌘K</span></sc-if></a>
+</sc-for>
+</div>
+<div class="sn-nav__foot">
+<sc-for list="{{foot}}" as="it" hint-placeholder-count="2">
+<a class="sn-nav__item" href="{{it.href}}" aria-current="{{it.cur}}"><span>{{it.label}}</span><sc-if value="{{it.flag}}" hint-placeholder-val="{{ false }}"><span class="sn-flag">{{it.flag}}</span></sc-if></a>
+</sc-for>
+<p class="sn-nav__note">Read your sessions 6 min ago. Reads again after each session ends.</p>
+</div>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"current":{"editor":"enum","options":["home","review","lessons","agents","branches","ask","connections","settings"],"default":"home"},"reviewCount":{"editor":"int","default":4},"broken":{"editor":"boolean","default":true},"$preview":{"width":232,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const cur = this.props.current || 'home';
+    const mk = (id, label, href, flag, kbd) => ({ label, href, flag: flag || '', kbd: !!kbd, cur: cur === id ? 'page' : undefined });
+    return {
+      items: [
+        mk('home', 'Home', 'Main.dc.html'),
+        mk('agents', 'Agents', 'Board.dc.html', '1 waiting for you'),
+        mk('review', 'Review', 'Review.dc.html', this.props.reviewCount === undefined ? '4' : String(this.props.reviewCount || '')),
+        mk('lessons', 'Lessons', 'Lessons.dc.html'),
+        mk('branches', 'Branches', 'Branches.dc.html')
+      ],
+      foot: [
+        mk('connections', 'Connections', 'Connections.dc.html', this.props.broken === false ? '' : 'Claude signed out'),
+        mk('settings', 'Settings', 'Settings.dc.html')
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

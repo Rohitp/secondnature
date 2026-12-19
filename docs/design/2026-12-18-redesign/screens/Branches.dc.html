@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Branches</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit}
+</style>
+</helmet>
+<div class="sn-root th" data-theme="{{theme}}">
+<div class="sn-app">
+<dc-import name="Nav" current="branches" broken="{{broken}}" hint-size="232px,100%"></dc-import>
+<div class="sn-col">
+<dc-import name="Top" broken="{{broken}}" hint-size="100%,60px"></dc-import>
+<main class="sn-main">
+<div class="sn-head">
+<div>
+<h1 class="th-h1">Branches</h1>
+<p>The plans agents keep for each branch. Only agents change them.</p>
+</div>
+</div>
+
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{ false }}">
+<div aria-busy="true"><div class="sn-skel" style="height: 44px; margin-top: 24px"></div><div class="sn-skel" style="height: 44px"></div><div class="sn-skel" style="height: 44px"></div></div>
+</sc-if>
+
+<sc-if value="{{isEmpty}}" hint-placeholder-val="{{ false }}">
+<div class="sn-sec"><x-import component-from-global-scope="Tracehare.EmptyState" kind="waiting" title="No branch plans yet." body="A plan starts when an agent leaves its first note on a branch. Agents do this through muninn's plan_note tool."></x-import></div>
+</sc-if>
+
+<sc-if value="{{isReady}}" hint-placeholder-val="{{ true }}">
+<div class="sn-sec sn-scroll">
+<table class="sn-table" style="min-width: 760px">
+<thead><tr><th scope="col" style="width: 26%">Branch</th><th scope="col" style="width: 44%">Goal</th><th scope="col" style="width: 30%">Last note</th></tr></thead>
+<tbody>
+<tr><td><a href="Branch.dc.html"><span class="sn-code">feat/refunds</span></a><div class="th-soft">shop-api · 3 worktrees off this branch</div></td><td>Partial refunds on <span class="sn-code">POST /refunds</span>, with limits, reviewed and merged.</td><td>coordinator <span class="sn-tool"><b>CC</b></span>, 2 min ago<div class="th-soft">The fixer is waiting for you</div></td></tr>
+<tr><td><a href="Branch.dc.html"><span class="sn-code">main</span></a><div class="th-soft">shop-api</div></td><td>Keep main releasable. Release notes for 2.14.</td><td>coordinator <span class="sn-tool"><b>CC</b></span>, yesterday 16:24</td></tr>
+<tr><td><a href="Branch.dc.html"><span class="sn-code">main</span></a><div class="th-soft">web-app</div></td><td>Install steps in the README match the new setup command.</td><td>Cursor session <span class="sn-tool sn-tool--cu"><b>CU</b></span>, today 17:02</td></tr>
+</tbody>
+</table>
+</div>
+<div class="sn-sec">
+<div class="sn-sec__head"><h2>Worktrees · 4, plus main checkouts</h2><span class="sn-aside">Where each agent works. Lessons for a repo reach all its worktrees.</span></div>
+<div class="sn-scroll">
+<table class="sn-table" style="min-width: 820px">
+<thead><tr><th scope="col" style="width: 22%">Worktree</th><th scope="col" style="width: 20%">Branch</th><th scope="col" style="width: 18%">Agent</th><th scope="col" style="width: 22%">Changes</th><th scope="col" style="width: 18%">Behind main</th></tr></thead>
+<tbody>
+<tr><td>Main checkout</td><td><span class="sn-code">feat/refunds</span><div class="th-soft">shop-api</div></td><td>coordinator <span class="sn-tool"><b>CC</b></span></td><td>None</td><td>0 commits</td></tr>
+<tr><td><span class="sn-wt">refunds-builder</span></td><td><span class="sn-code">feat/refunds-builder</span><div class="th-soft">off feat/refunds</div></td><td>builder <span class="sn-tool"><b>CC</b></span></td><td>7 files changed, committed<div class="th-soft">limits.ts also changed in refunds-fixer</div></td><td>0 commits</td></tr>
+<tr><td><span class="sn-wt">refunds-fixer</span></td><td><span class="sn-code">feat/refunds-fixer</span><div class="th-soft">off feat/refunds</div></td><td>fixer <span class="sn-tool"><b>CC</b></span></td><td>3 files changed, not committed<div class="th-soft">limits.ts also changed in refunds-builder</div></td><td>0 commits</td></tr>
+<tr><td><span class="sn-wt">refunds-review</span></td><td>No branch<div class="th-soft">at the builder's last commit</div></td><td>reviewer <span class="sn-tool"><b>CX</b></span></td><td>None, reads only</td><td>0 commits</td></tr>
+<tr><td><span class="sn-wt">docs-1209</span></td><td><span class="sn-code">main</span><div class="th-soft">web-app</div></td><td>No agent since 9 Dec</td><td><b>2 files changed, not committed</b></td><td>41 commits</td></tr>
+</tbody>
+</table>
+</div>
+<div style="margin-top: 16px">
+<x-import component-from-global-scope="Tracehare.Callout" tone="warn" title="docs-1209 was left with 2 changed files when its session ended on 9 Dec.">Its changes to <span class="sn-code">README.md</span> and <span class="sn-code">docs/install.md</span> are older than today's install-steps update on main, 41 commits ago. Check they're still needed, or remove the worktree with <span class="sn-code">git worktree remove docs-1209</span>.</x-import>
+<div style="margin-top: 8px"><x-import component-from-global-scope="Tracehare.CopyButton" value="git worktree remove docs-1209" label="Copy the command" size="small"></x-import></div>
+</div>
+</div>
+</sc-if>
+</main>
+</div>
+</div>
+<sc-if value="{{showProto}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Proto" states="{{protoStates}}" current="{{view}}" theme="{{theme}}" broken="{{broken}}" on-state="{{setView}}" on-theme="{{setTheme}}" on-broken="{{setBroken}}" hint-size="0px,0px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["","light","dark","contrast"],"default":""},"initial":{"editor":"enum","options":["ready","empty","loading"],"default":"ready"},"noproto":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":1250}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: null, theme: null, broken: null }; }
+  componentDidMount() {
+    try { const t = localStorage.getItem('sn-theme'); const b = localStorage.getItem('sn-broken'); this.setState({ theme: t || null, broken: b === null ? null : b === '1' }); } catch (e) {}
+  }
+  renderVals() {
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+    const view = this.state.view || this.props.initial || 'ready';
+    return {
+      theme: this.props.theme || this.state.theme || 'light',
+      broken: this.state.broken === null ? true : this.state.broken, view,
+      isReady: view === 'ready', isEmpty: view === 'empty', isLoading: view === 'loading',
+      showProto: !this.props.noproto,
+      protoStates: [{ id: 'ready', label: 'Branches' }, { id: 'empty', label: 'No plans yet' }, { id: 'loading', label: 'Loading' }],
+      setView: (v) => this.setState({ view: v }),
+      setTheme: (t) => { save('sn-theme', t); this.setState({ theme: t }); },
+      setBroken: (b) => { save('sn-broken', b ? '1' : '0'); this.setState({ broken: b }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

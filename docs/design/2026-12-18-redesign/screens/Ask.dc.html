@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ask</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit}
+</style>
+</helmet>
+<div class="sn-root th" data-theme="{{theme}}">
+<div class="sn-app">
+<dc-import name="Nav" current="ask" broken="{{broken}}" hint-size="232px,100%"></dc-import>
+<div class="sn-col">
+<dc-import name="Top" broken="{{broken}}" hint-size="100%,60px"></dc-import>
+<main class="sn-main">
+<div class="sn-head">
+<div>
+<h1 class="th-h1">Ask</h1>
+<p>About your lessons, runs and branch plans. Answers say where each part came from.</p>
+</div>
+<span class="th-soft" style="font-size: 15px">Opens from anywhere with <span class="th-kbd">⌘K</span></span>
+</div>
+<form class="sn-askin" onSubmit="{{ask}}">
+<label class="th-sr" for="q">Your question</label>
+<input id="q" value="How do we split work between Claude and Codex?" readOnly="{{yes}}">
+<x-import component-from-global-scope="Tracehare.Button" variant="main" on-click="{{ask}}">Ask</x-import>
+</form>
+<div class="sn-keys" style="font-size: 15px; margin-top: 10px"><span>Try:</span><button type="button" class="th-link" onClick="{{ask}}">Why did the reviewer send work back yesterday?</button><button type="button" class="th-link" onClick="{{ask}}">Which lessons does Codex get?</button></div>
+
+<sc-if value="{{isThinking}}" hint-placeholder-val="{{ false }}">
+<div class="sn-sec"><div class="sn-sec__head"><h2>Reading 3 lessons, 4 runs and 2 branch plans</h2></div><div class="sn-skel" style="width: 90%"></div><div class="sn-skel" style="width: 80%"></div><div class="sn-skel" style="width: 60%"></div></div>
+</sc-if>
+
+<sc-if value="{{isAnswer}}" hint-placeholder-val="{{ true }}">
+<section class="sn-sec sn-ans" aria-labelledby="ans">
+<div class="sn-sec__head"><h2 id="ans">Answer</h2><x-import component-from-global-scope="Tracehare.AiLabel" kind="written"></x-import></div>
+<p class="sn-q">How do we split work between Claude and Codex?</p>
+<p>Claude Code coordinates and builds; Codex reviews. In the last 4 runs on shop-api the coordinator and builder ran in Claude Code and the reviewer in Codex [1, 2].</p>
+<p>You decided this on 9 Dec: <q>codex reviews because it reads the diff cold</q> [3]. Codex also gets your lessons, by hooks, since 4 Dec [4].</p>
+<p>Counted from the records: the reviewer in Codex sent work back in 1 of 4 runs.</p>
+<div class="sn-src">
+<a class="sn-row" href="Run.dc.html"><div><span class="th-soft">[1]</span> Run on <span class="sn-code">feat/refunds</span>, yesterday 15:10</div><div class="sn-row__side">run</div></a>
+<a class="sn-row" href="Board.dc.html"><div><span class="th-soft">[2]</span> Run on <span class="sn-code">feat/refunds</span>, now</div><div class="sn-row__side">run</div></a>
+<a class="sn-row" href="Run.dc.html"><div><span class="th-soft">[3]</span> Your session in Claude Code, 9 Dec, 11:40</div><div class="sn-row__side">session</div></a>
+<a class="sn-row" href="Connections.dc.html"><div><span class="th-soft">[4]</span> Codex connection</div><div class="sn-row__side">setting</div></a>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{isCant}}" hint-placeholder-val="{{ false }}">
+<div class="sn-sec">
+<x-import component-from-global-scope="Tracehare.EmptyState" kind="nomatch" title="Nothing muninn has answers that." body="It searched 21 lessons, 30 runs and 3 branch plans for “payment provider for tests”. The fixer asked the same today and is waiting for your answer on the board."></x-import>
+</div>
+</sc-if>
+
+<sc-if value="{{isPaused}}" hint-placeholder-val="{{ false }}">
+<div class="sn-sec">
+<x-import component-from-global-scope="Tracehare.Callout" tone="warn" title="Ask can't write answers while Claude is signed out.">Search still works: it lists matching lessons, runs and plans without an answer on top. Run <span class="sn-code">claude auth login</span>, or <a class="th-link" href="Connections.dc.html">write with Codex</a>.</x-import>
+<div class="sn-src" style="margin-top: 16px">
+<a class="sn-row" href="Lesson.dc.html"><div>Lesson: Explain any tool, setting or label in plain words before naming it</div><div class="sn-row__side">2 matching words</div></a>
+<a class="sn-row" href="Run.dc.html"><div>Run on <span class="sn-code">feat/refunds</span>, yesterday 15:10</div><div class="sn-row__side">“Codex”, “review”</div></a>
+</div>
+</div>
+</sc-if>
+</main>
+</div>
+</div>
+<sc-if value="{{showProto}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Proto" states="{{protoStates}}" current="{{view}}" theme="{{theme}}" broken="{{broken}}" on-state="{{setView}}" on-theme="{{setTheme}}" on-broken="{{setBroken}}" hint-size="0px,0px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["","light","dark","contrast"],"default":""},"initial":{"editor":"enum","options":["answer","thinking","cant","paused"],"default":"answer"},"noproto":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: null, theme: null, broken: null }; }
+  componentDidMount() {
+    try { const t = localStorage.getItem('sn-theme'); const b = localStorage.getItem('sn-broken'); this.setState({ theme: t || null, broken: b === null ? null : b === '1' }); } catch (e) {}
+  }
+  componentWillUnmount() { clearTimeout(this.t); }
+  renderVals() {
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+    const view = this.state.view || this.props.initial || 'answer';
+    return {
+      theme: this.props.theme || this.state.theme || 'light',
+      broken: this.state.broken === null ? true : this.state.broken, view, yes: true,
+      isAnswer: view === 'answer', isThinking: view === 'thinking', isCant: view === 'cant', isPaused: view === 'paused',
+      ask: (e) => { if (e && e.preventDefault) e.preventDefault(); this.setState({ view: 'thinking' }); clearTimeout(this.t); this.t = setTimeout(() => this.setState({ view: 'answer' }), 1200); },
+      showProto: !this.props.noproto,
+      protoStates: [{ id: 'answer', label: 'Answer' }, { id: 'thinking', label: 'Thinking' }, { id: 'cant', label: "Can't answer" }, { id: 'paused', label: 'No AI to write' }],
+      setView: (v) => this.setState({ view: v }),
+      setTheme: (t) => { save('sn-theme', t); this.setState({ theme: t }); },
+      setBroken: (b) => { save('sn-broken', b ? '1' : '0'); this.setState({ broken: b }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

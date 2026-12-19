@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Notes</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.nt h2{font-family:var(--font-display);font-size:28px;margin:36px 0 8px;border-top:2px solid var(--ink);padding-top:10px}
+.nt p,.nt li{font-size:17px;line-height:1.5;margin:0 0 6px;max-width:78ch}
+.nt ul{padding-left:20px;margin:0}
+.nt b{font-weight:700}
+</style>
+</helmet>
+<div class="th nt" data-theme="light" style="width: 1040px; box-sizing: border-box; padding: 40px 48px 64px">
+<h1 class="th-h1" style="font-size: 44px">Notes for this round</h1>
+<p style="font-size: 20px; margin-top: 8px">New parts, what changed from Tracehare's rules and why, the words, and what was assumed.</p>
+
+<h2>Structure</h2>
+<ul>
+<li><b>Home</b> shows one next step. Order: an agent waiting for you, suggestions to review, nothing. Something broken shows as the full notice on Home and Connections, and as one line elsewhere.</li>
+<li><b>Review</b> is in the nav with its count, so it can be found again.</li>
+<li><b>Ask</b> is the top-bar box and ⌘K only; it left the nav.</li>
+<li><b>Lessons</b> holds what Impact used to: each lesson's “did it work” sentence sits beside it. Grouped by how it's told.</li>
+<li><b>Agents</b> is the board; a run opens from it. <b>Branches</b> are read-only plans.</li>
+<li><b>Connections</b> moved out of Settings to the nav foot, with a flag when a tool isn't told. A month with Codex getting nothing unnoticed is the reason.</li>
+</ul>
+
+<h2>New parts, in Tracehare's style</h2>
+<ul>
+<li><b>NextStep</b>: a 4 px rule, a caps line, one sentence in the display face, one button.</li>
+<li><b>FixNotice</b>: what is broken since when, the fix as a command, “What still works” folded. Amber tint, ink text.</li>
+<li><b>LessonCard</b>: kind tag, how many sessions, AI-written, then one line of what agents are told, when and why.</li>
+<li><b>EditDiff</b>: kept words and new words side by side; the added part tinted and underlined orange, with the word “Added”.</li>
+<li><b>EvidenceRow</b>: date, tool, the quote. New evidence carries a New tag.</li>
+<li><b>ToolMark</b>: two letters in an outlined box, always beside the tool's name. Reads without colour.</li>
+<li><b>PlainWord</b>: a muninn word with a dotted underline. Pressing it opens one sentence under it, the same sentence everywhere.</li>
+<li><b>AgentCard</b> and <b>AgentTree</b>: role, tool, state tag, task, latest note; ruled lines show who started whom.</li>
+<li><b>RoleLanes</b>: one lane per role in time: working (ink), waiting (dotted), fixing after a send-back (orange), sent back (orange tick).</li>
+<li><b>StepGroup</b> and <b>FoldedWait</b>: “Ran pnpm test --run 6 times, 5 failed”; “Waited 8 min for the reviewer. Show”.</li>
+<li><b>Prototype control</b>: prototype only. Floats bottom right, takes no layout space; switches states, theme and the Claude login.</li>
+</ul>
+
+<h2>Review round 1 (three reviewers)</h2>
+<ul>
+<li>Home leads with the waiting agent, with its answers to pick from; suggestions come after.</li>
+<li>“Waiting for you” is the one word for it everywhere; no red for it.</li>
+<li>Normal states (working, done, stopped it) are plain words, not boxed tags. Amber only for waiting for you and came back; red only for broken.</li>
+<li>“That was wrong” became “The agent got this wrong”, on recent sessions, not on lessons.</li>
+<li>The merge card names the lesson, says 3 sessions were folded into one, and says what each choice leaves behind.</li>
+<li>Lesson numbers agree: a return before a tool was told doesn't count as the lesson failing.</li>
+<li>Runs on the same branch say Now or their date.</li>
+<li>Not taken: renaming muninn to secondnature in copy (the brief uses muninn); the FactStrip's mono values (Tracehare's own component).</li>
+</ul>
+
+<h2>Tasks and worktrees (from Vercel Board)</h2>
+<ul>
+<li>The Agents page has <b>By agent</b> and <b>By task</b>. Same data: who is working, or what work is left.</li>
+<li>By task groups: claim ran out, in progress, not claimed yet, done today. Waiting for you and the clash warning stay above the switch, in both views.</li>
+<li>Agents claim tasks; a claim runs out after 30 min with no note, and the coordinator hands the task on. Nothing for you to do. Each task keeps its notes as a thread.</li>
+<li>Each worktree has its own branch off the work branch (git allows one worktree per branch); a reviewer reads from the builder's last commit.</li>
+<li>Each agent card says its worktree and what it changed. Two worktrees changing the same file get a warning before anyone merges.</li>
+<li>Branches lists worktrees, how far behind main, and ones left with changes after their agent ended.</li>
+<li>Not taken from Vercel Board: syncing to Jira or Linear. Agents keep their own work out of the team's tickets.</li>
+</ul>
+
+<h2>Changes from Tracehare's rules</h2>
+<ul>
+<li><b>Agent cards have a frame.</b> Tracehare says no cards. The board's lines need something to join; a 1 px hairline frame, 2 px ink for the one waiting for you.</li>
+<li><b>PlainWord opens a box under the word.</b> It is pressed, never hovered, so it is a small Popover rather than a tooltip.</li>
+<li><b>RoleLanes instead of TimelineRow.</b> TimelineRow draws one step per row; a lane here holds a role's whole run.</li>
+<li><b>ConnectionRow gains “Partly”</b> (Cursor gets only every-session lessons) and a “last told” line.</li>
+<li><b>No hare of our own.</b> EmptyState's setup kind still draws Tracehare's hare. Say if secondnature should have a mark instead.</li>
+</ul>
+
+<h2>Words, written once</h2>
+<ul>
+<li><b>every session</b>: told at the start of each session, before the agent does anything. Up to 10 per repo and 5 for every repo.</li>
+<li><b>when a word comes up</b>: told only when you or the agent use one of the lesson's words.</li>
+<li><b>only when searched</b>: never told on its own; agents find it when they ask muninn.</li>
+<li><b>as a setting or a file</b>: muninn changes the tool's settings, CLAUDE.md or AGENTS.md, so the tool follows it without being told.</li>
+<li><b>told</b>: muninn gave the lesson to an agent in a session. <b>came back</b>: the problem happened again after it was told. <b>can't tell yet</b>: muninn had nothing to check, and says why.</li>
+<li><b>run</b>: agents working on one task, from the first start to the last stop. <b>role</b>: what an agent does in a run. <b>handoff</b>: one agent passing work to another. <b>sent back</b>: a reviewer returned work. <b>waiting for you</b>: an agent stopped until you answer.</li>
+</ul>
+
+<h2>Assumed</h2>
+<ul>
+<li>K, D, E and → work when the card has focus. The canvas allows no page-wide keys; the app should take them anywhere on Review.</li>
+<li>Costs show “Subscription” with the list price beside it, as decided on 6 Dec.</li>
+<li>The every-session budget is 10 per repo and 5 for every repo, from product-flow.md.</li>
+<li>Codex hooks were approved on 4 Dec; Codex got nothing from 26 Nov to 4 Dec.</li>
+<li>The brief asks for handing a run to Tracehare. On 30 Nov you said secondnature shouldn't send people to another product. The run page keeps one outline button, “Open step by step in Tracehare”. Say which way.</li>
+</ul>
+
+<h2>Open questions</h2>
+<ul>
+<li>Should an agent waiting for you ever outrank something broken on Home? Today the notice is always first.</li>
+<li>Should Review show the count (“1 of 4”) when there are more than 5 waiting? This round shows it only up to 5.</li>
+<li>Does Cursor need its own lane in the budget, since it only gets every-session lessons?</li>
+</ul>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1040,"height":2700}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

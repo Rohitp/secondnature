@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review suggestions</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit}
+</style>
+</helmet>
+<div class="sn-root th" data-theme="{{theme}}">
+<div class="sn-app">
+<dc-import name="Nav" current="review" broken="{{broken}}" review-count="{{left}}" hint-size="232px,100%"></dc-import>
+<div class="sn-col">
+<dc-import name="Top" broken="{{broken}}" hint-size="100%,60px"></dc-import>
+<main class="sn-main">
+<div class="sn-head">
+<div>
+<h1 class="th-h1">Review suggestions</h1>
+<p>Best first. Agents are told nothing new until you keep it.</p>
+</div>
+<sc-if value="{{showCount}}" hint-placeholder-val="{{ true }}"><div class="th-soft" style="font-size: 15px">{{countLine}}</div></sc-if>
+</div>
+
+<sc-if value="{{toast}}" hint-placeholder-val="{{ false }}">
+<div class="sn-toast" role="status"><span>{{toast}}</span><x-import component-from-global-scope="Tracehare.Button" variant="quiet" size="small" on-click="{{undo}}">Undo</x-import></div>
+</sc-if>
+
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{ false }}">
+<div class="sn-card" aria-busy="true"><div class="sn-skel" style="width: 200px"></div><div class="sn-skel sn-skel--big" style="width: 80%"></div><div class="sn-skel"></div><div class="sn-skel" style="width: 70%"></div></div>
+</sc-if>
+
+<sc-if value="{{c0}}" hint-placeholder-val="{{ true }}">
+<article class="sn-card" tabindex="0" onKeyDown="{{onKey}}" aria-label="Suggestion 1: an edit to a kept lesson">
+<div class="sn-card__kind"><x-import component-from-global-scope="Tracehare.Tag" kind="outline">Edit to a kept lesson</x-import><span>3 sessions said this. Shown as one suggestion.</span><x-import component-from-global-scope="Tracehare.AiLabel" kind="written"></x-import></div>
+<p class="sn-card__tell">This adds “and say where it appears on the page” to your lesson <a class="th-link" href="Lesson.dc.html">“Explain any tool, setting or label…”</a>, kept on 21 Nov.</p>
+<div class="sn-card__say"><b>What agents will be told:</b> the lesson below, with the new part. <b>When:</b> <details class="sn-word"><summary>every session</summary><span>Every session: told at the start of each session, before the agent does anything. Up to 10 lessons per repo and 5 for every repo are told this way.</span></details>, in every repo. <b>Why:</b> 3 times you had to ask where something was on the page.</div>
+<sc-if value="{{editing}}" hint-placeholder-val="{{ false }}">
+<div class="sn-answer" style="margin-top: 14px">
+<label class="th-cap" for="words">The lesson's words</label>
+<textarea id="words" style="min-height: 90px">Explain any tool, setting or label in plain words before naming it, and say where it appears on the page.</textarea>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><x-import component-from-global-scope="Tracehare.Button" variant="outline" size="small" on-click="{{stopEdit}}">Save the words</x-import><x-import component-from-global-scope="Tracehare.Button" variant="quiet" size="small" on-click="{{stopEdit}}">Cancel</x-import></div>
+</div>
+</sc-if>
+<div class="sn-diff">
+<div><div class="th-cap">Kept on 21 Nov</div><p>Explain any tool, setting or label in plain words before naming it.</p></div>
+<div><div class="th-cap">After this edit</div><p>Explain any tool, setting or label in plain words before naming it<span class="sn-add">, and say where it appears on the page</span>. <span class="sn-add-mark">Added</span></p></div>
+</div>
+<div class="sn-card__acts">
+<x-import component-from-global-scope="Tracehare.Button" variant="main" on-click="{{keep}}">Update the kept lesson <span class="th-kbd">K</span></x-import>
+<x-import component-from-global-scope="Tracehare.Button" variant="outline" on-click="{{separate}}">Keep it as a separate lesson <span class="th-kbd">S</span></x-import>
+<x-import component-from-global-scope="Tracehare.Button" variant="outline" on-click="{{drop}}">Don't keep <span class="th-kbd">D</span></x-import>
+<x-import component-from-global-scope="Tracehare.Button" variant="quiet" on-click="{{edit}}">Edit the words <span class="th-kbd">E</span></x-import>
+</div>
+<p class="th-soft" style="font-size: 15px; margin: 10px 0 0; max-width: 72ch">Update: the kept lesson gets the new words; no new lesson is added. Separate: a new lesson, “Say where a setting or label appears on the page.”, and the kept lesson stays as it is.</p>
+<div class="sn-sec" style="margin-top: 24px">
+<div class="sn-sec__head"><h2>Where it came from</h2><span class="sn-aside">The new evidence joins the old. Newest first.</span></div>
+<div class="sn-ev"><div><b>25 Nov</b><br><span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span> <x-import component-from-global-scope="Tracehare.Tag" kind="soft">New</x-import></div><div>You: <q>where do i click to approve the hooks?</q></div></div>
+<div class="sn-ev"><div><b>25 Nov</b><br><span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span> <x-import component-from-global-scope="Tracehare.Tag" kind="soft">New</x-import></div><div>You: <q>which tab is “only when searched” on?</q></div></div>
+<div class="sn-ev"><div><b>25 Nov</b><br><span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span> <x-import component-from-global-scope="Tracehare.Tag" kind="soft">New</x-import></div><div>You: <q>where is that on the page?</q></div></div>
+<div class="sn-ev"><div><b>4 to 21 Nov</b><br><span class="sn-tool"><b>CC</b>Claude Code</span></div><div>Why you kept it: you asked what something meant 35 times, including <q>what is only when searched?</q> <a class="th-link" href="Lesson.dc.html">See all 35</a></div></div>
+</div>
+</article>
+<div class="sn-under" aria-hidden="true"><div class="th-cap">Next</div><p class="sn-card__tell">When a test fails twice the same way, read the error before running it again.</p></div>
+</sc-if>
+
+<sc-if value="{{c1}}" hint-placeholder-val="{{ false }}">
+<article class="sn-card" tabindex="0" onKeyDown="{{onKey}}" aria-label="Suggestion 2: a new lesson">
+<div class="sn-card__kind"><x-import component-from-global-scope="Tracehare.Tag" kind="outline">New lesson</x-import><span>Seen in 4 sessions, latest 17 Dec</span><x-import component-from-global-scope="Tracehare.AiLabel" kind="written"></x-import></div>
+<p class="sn-card__tell">When a test fails twice the same way, read the error before running it again.</p>
+<div class="sn-card__say"><b>When:</b> <details class="sn-word"><summary>when a word comes up</summary><span>When a word comes up: told only when the agent or you use the word, here “test”, so it doesn't fill the start of every session.</span></details> (“test”), in shop-api. <b>Why:</b> you stopped an agent that ran <span class="sn-code">pnpm test --run</span> 6 times without changing anything, in 4 sessions. <b>Can it be checked?</b> Yes: muninn counts reruns of a failing test with no edit between.</div>
+<div class="sn-card__acts">
+<x-import component-from-global-scope="Tracehare.Button" variant="main" on-click="{{keep}}">Keep this lesson <span class="th-kbd">K</span></x-import>
+<x-import component-from-global-scope="Tracehare.Button" variant="outline" on-click="{{drop}}">Don't keep <span class="th-kbd">D</span></x-import>
+<x-import component-from-global-scope="Tracehare.Button" variant="quiet" on-click="{{edit}}">Edit the words <span class="th-kbd">E</span></x-import>
+</div>
+<div class="sn-sec" style="margin-top: 24px">
+<div class="sn-sec__head"><h2>Where it came from</h2><span class="sn-aside">Showing 2 of 4</span></div>
+<div class="sn-ev"><div><b>17 Dec</b><br><span class="sn-tool"><b>CC</b>Claude Code</span></div><div>You: <q>stop. read the error, it's the same failure every time</q></div></div>
+<div class="sn-ev"><div><b>15 Dec</b><br><span class="sn-tool"><b>CC</b>Claude Code</span></div><div>The builder ran <span class="sn-code">pnpm test --run</span> 6 times; 5 failed with the same error.</div></div>
+</div>
+</article>
+<div class="sn-under" aria-hidden="true"><div class="th-cap">Next</div><p class="sn-card__tell">Ask before running git push --force in shop-api.</p></div>
+</sc-if>
+
+<sc-if value="{{c2}}" hint-placeholder-val="{{ false }}">
+<article class="sn-card" tabindex="0" onKeyDown="{{onKey}}" aria-label="Suggestion 3: a change to a setting">
+<div class="sn-card__kind"><x-import component-from-global-scope="Tracehare.Tag" kind="outline">Change to a setting</x-import><span>Seen in 1 session, 12 Dec</span><x-import component-from-global-scope="Tracehare.AiLabel" kind="written"></x-import></div>
+<p class="sn-card__tell">Ask before running <span class="sn-code">git push --force</span> in shop-api.</p>
+<div class="sn-card__say"><b>How:</b> <details class="sn-word"><summary>as a setting</summary><span>As a setting: muninn adds a rule to the tool's own settings file, so the tool itself stops and asks you. It works even when the agent forgets the lesson.</span></details>, an ask-first rule in Claude Code's settings for shop-api. Codex has no such rule; it is told the lesson every session instead. <b>Why:</b> on 12 Dec an agent force-pushed <span class="sn-code">feat/refunds</span> and you said <q>never do that without asking</q>.</div>
+<div class="sn-diff">
+<div><div class="th-cap">shop-api/.claude/settings.local.json, now</div><p class="sn-code" style="white-space: pre-wrap">"ask": [
+  "Bash(rm -rf:*)"
+]</p></div>
+<div><div class="th-cap">After</div><p class="sn-code" style="white-space: pre-wrap">"ask": [
+  "Bash(rm -rf:*)",
+  <span class="sn-add">"Bash(git push --force:*)"</span>
+]</p></div>
+</div>
+<div class="sn-card__acts">
+<x-import component-from-global-scope="Tracehare.Button" variant="main" on-click="{{keep}}">Add the rule <span class="th-kbd">K</span></x-import>
+<x-import component-from-global-scope="Tracehare.Button" variant="outline" on-click="{{drop}}">Don't keep <span class="th-kbd">D</span></x-import>
+</div>
+</article>
+<div class="sn-under" aria-hidden="true"><div class="th-cap">Next</div><p class="sn-card__tell">Use the Stripe test keys in .env.test. Never ask for live keys.</p></div>
+</sc-if>
+
+<sc-if value="{{c3}}" hint-placeholder-val="{{ false }}">
+<article class="sn-card" tabindex="0" onKeyDown="{{onKey}}" aria-label="Suggestion 4: a new lesson">
+<div class="sn-card__kind"><x-import component-from-global-scope="Tracehare.Tag" kind="outline">New lesson</x-import><span>Seen in 2 sessions, 9 and 16 Dec</span><x-import component-from-global-scope="Tracehare.AiLabel" kind="written"></x-import></div>
+<p class="sn-card__tell">Use the Stripe test keys in <span class="sn-code">.env.test</span>. Never ask for live keys.</p>
+<div class="sn-card__say"><b>When:</b> <details class="sn-word"><summary>when a word comes up</summary><span>When a word comes up: told only when the agent or you use the word, here “stripe” or “payment”, so it doesn't fill the start of every session.</span></details> (“stripe”, “payment”), in shop-api. <b>Why:</b> twice an agent asked you to paste a live Stripe key. <b>Can it be checked?</b> Not yet: muninn can't tell a live key request from a test one. It will say “can't tell” rather than guess.</div>
+<div class="sn-card__acts">
+<x-import component-from-global-scope="Tracehare.Button" variant="main" on-click="{{keep}}">Keep this lesson <span class="th-kbd">K</span></x-import>
+<x-import component-from-global-scope="Tracehare.Button" variant="outline" on-click="{{drop}}">Don't keep <span class="th-kbd">D</span></x-import>
+<x-import component-from-global-scope="Tracehare.Button" variant="quiet" on-click="{{edit}}">Edit the words <span class="th-kbd">E</span></x-import>
+</div>
+</article>
+</sc-if>
+
+<sc-if value="{{showKeys}}" hint-placeholder-val="{{ true }}">
+<div class="sn-keys"><span><span class="th-kbd">→</span> skip for now; it waits at the end</span></div>
+</sc-if>
+
+<sc-if value="{{isDone}}" hint-placeholder-val="{{ false }}">
+<div class="sn-next">
+<div>
+<div class="th-cap">Done</div>
+<h2 class="sn-next__say">Nothing left to review.</h2>
+<p>{{doneLine}} Agents get the changes from their next session.</p>
+</div>
+<div class="sn-next__acts"><a class="th-btn th-btn--outline" href="Lessons.dc.html">See your lessons</a></div>
+</div>
+</sc-if>
+</main>
+</div>
+</div>
+<sc-if value="{{showProto}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Proto" states="{{protoStates}}" current="{{protoCur}}" theme="{{theme}}" broken="{{broken}}" on-state="{{setView}}" on-theme="{{setTheme}}" on-broken="{{setBroken}}" hint-size="0px,0px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["","light","dark","contrast"],"default":""},"initial":{"editor":"enum","options":["queue","done","loading"],"default":"queue"},"noproto":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: null, idx: 0, done: [], toast: '', editing: false, theme: null, broken: null }; }
+  componentDidMount() {
+    try { const t = localStorage.getItem('sn-theme'); const b = localStorage.getItem('sn-broken'); this.setState({ theme: t || null, broken: b === null ? null : b === '1' }); } catch (e) {}
+  }
+  decide(what) {
+    const msgs = {
+      update: 'Updated the kept lesson. No new lesson was added. Agents get the new words from their next session.',
+      separate: 'Kept as a separate lesson.',
+      keep: 'Kept. Agents are told it from their next session.',
+      drop: "Not kept. Look-alike suggestions won't come back.",
+      later: 'Moved to the end. It waits there.'
+    };
+    const done = this.state.done.concat([what]);
+    this.setState({ idx: this.state.idx + 1, done, toast: msgs[what], editing: false, view: 'queue' });
+  }
+  renderVals() {
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+    let view = this.state.view || this.props.initial || 'queue';
+    const idx = this.state.idx;
+    if (view === 'queue' && idx > 3) view = 'done';
+    const theme = this.props.theme || this.state.theme || 'light';
+    const broken = this.state.broken === null ? true : this.state.broken;
+    const d = this.state.done;
+    const n = (w) => d.filter((x) => x === w).length;
+    const kept = n('keep') + n('separate');
+    const parts = [];
+    if (n('update')) parts.push('updated ' + n('update') + ' kept lesson' + (n('update') > 1 ? 's' : ''));
+    if (kept) parts.push('kept ' + kept);
+    if (n('drop')) parts.push("didn't keep " + n('drop'));
+    const doneLine = parts.length ? 'You ' + parts.join(', ') + '.' : 'You updated 1 kept lesson, kept 2, and didn’t keep 1.';
+    const q = view === 'queue';
+    return {
+      theme, broken,
+      isLoading: view === 'loading', isDone: view === 'done',
+      c0: q && idx === 0, c1: q && idx === 1, c2: q && idx === 2, c3: q && idx === 3,
+      left: Math.max(0, 4 - idx), showKeys: q, showCount: q, countLine: (Math.min(idx, 3) + 1) + ' of 4',
+      editing: this.state.editing, toast: this.state.toast, doneLine,
+      keep: () => this.decide(idx === 0 ? 'update' : 'keep'),
+      separate: () => this.decide('separate'),
+      drop: () => this.decide('drop'),
+      edit: () => this.setState({ editing: true }),
+      stopEdit: () => this.setState({ editing: false }),
+      undo: () => this.setState({ idx: Math.max(0, idx - 1), done: d.slice(0, -1), toast: '', view: 'queue' }),
+      onKey: (e) => {
+        if (e.target && /TEXTAREA|INPUT/.test(e.target.tagName)) return;
+        const k = (e.key || '').toLowerCase();
+        if (k === 'k') this.decide(idx === 0 ? 'update' : 'keep');
+        else if (k === 'd') this.decide('drop');
+        else if (k === 'e') this.setState({ editing: true });
+        else if (k === 's' && idx === 0) this.decide('separate');
+        else if (k === 'arrowright') this.decide('later');
+      },
+      showProto: !this.props.noproto,
+      protoCur: view,
+      protoStates: [{ id: 'queue', label: 'Suggestions' }, { id: 'done', label: 'Nothing left' }, { id: 'loading', label: 'Loading' }],
+      setView: (v) => this.setState({ view: v, idx: v === 'queue' ? 0 : idx, done: v === 'queue' ? [] : d, toast: '' }),
+      setTheme: (t) => { save('sn-theme', t); this.setState({ theme: t }); },
+      setBroken: (b) => { save('sn-broken', b ? '1' : '0'); this.setState({ broken: b }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

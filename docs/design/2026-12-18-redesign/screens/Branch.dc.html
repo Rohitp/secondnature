@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A branch</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit}
+</style>
+</helmet>
+<div class="sn-root th" data-theme="{{theme}}">
+<div class="sn-app">
+<dc-import name="Nav" current="branches" broken="{{broken}}" hint-size="232px,100%"></dc-import>
+<div class="sn-col">
+<dc-import name="Top" broken="{{broken}}" hint-size="100%,60px"></dc-import>
+<main class="sn-main">
+<div class="sn-head">
+<div>
+<a class="th-link" href="Branches.dc.html" style="font-size: 15px">‹ Branches</a>
+<div class="th-cap" style="margin-top: 10px">Plan · shop-api</div>
+<h1 class="th-h1" style="margin-top: 6px"><span class="th-mono" style="font-size: 30px">feat/refunds</span></h1>
+</div>
+<div class="th-soft" style="font-size: 15px">Only agents change this plan. To change it, tell an agent.</div>
+</div>
+
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{ false }}">
+<div aria-busy="true"><div class="sn-skel" style="margin-top: 24px"></div><div class="sn-skel" style="width: 70%"></div><div class="sn-skel" style="height: 100px"></div></div>
+</sc-if>
+
+<sc-if value="{{isReady}}" hint-placeholder-val="{{ true }}">
+<div class="sn-cols" style="display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start">
+<article class="sn-plan" style="flex: 999 1 520px; min-width: 0">
+<h3>Goal <span class="sn-by">coordinator, 19:17</span></h3>
+<p>Partial refunds on <span class="sn-code">POST /refunds</span>, with per-order limits, reviewed and merged into <span class="sn-code">main</span>.</p>
+<h3>Where it stands <span class="sn-by">coordinator, 19:56</span></h3>
+<ul>
+<li>Limits and the refunds service are built; 14 qa cases pass.</li>
+<li>The reviewer sent the limit check back once for a missing test of limit = 0; the test is in.</li>
+<li>The fixer is waiting for you: which payment provider the tests should use.</li>
+</ul>
+<h3>Next <span class="sn-by">coordinator, 19:56</span></h3>
+<ul>
+<li>Reviewer finishes the second review.</li>
+<li>Fixer finishes the limit check once you answer.</li>
+<li>Coordinator fetches, checks <span class="sn-code">main</span> moved, and opens the pull request.</li>
+</ul>
+<h3>Decisions <span class="sn-by">from notes, 16 to 18 Dec</span></h3>
+<ul>
+<li>Limits are per order, not per customer. <span class="sn-by">builder, 16 Dec</span></li>
+<li>Amounts are rounded to the cent before the check. <span class="sn-by">reviewer, 17 Dec</span></li>
+</ul>
+</article>
+<aside style="flex: 1 1 280px; min-width: 0">
+<div class="sn-sec" style="margin-top: 22px">
+<div class="sn-sec__head"><h2>Runs on this branch</h2></div>
+<a class="sn-row" href="Run.dc.html"><div><div class="sn-row__title">Now · 41 min so far</div><div class="sn-row__sub">4 agents, 1 waiting for you</div></div></a>
+<a class="sn-row" href="Run.dc.html"><div><div class="sn-row__title">Yesterday 15:10 · 74 min</div><div class="sn-row__sub">Sent back once · about $11.40</div></div></a>
+</div>
+<div class="sn-sec">
+<div class="sn-sec__head"><h2>In the repo</h2></div>
+<p style="font-size: 15px; margin: 0">muninn also writes this plan to <span class="sn-code">PLAN.md</span> on the branch. No pull request yet.</p>
+</div>
+</aside>
+</div>
+</sc-if>
+</main>
+</div>
+</div>
+<sc-if value="{{showProto}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Proto" states="{{protoStates}}" current="{{view}}" theme="{{theme}}" broken="{{broken}}" on-state="{{setView}}" on-theme="{{setTheme}}" on-broken="{{setBroken}}" hint-size="0px,0px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["","light","dark","contrast"],"default":""},"initial":{"editor":"enum","options":["ready","loading"],"default":"ready"},"noproto":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: null, theme: null, broken: null }; }
+  componentDidMount() {
+    try { const t = localStorage.getItem('sn-theme'); const b = localStorage.getItem('sn-broken'); this.setState({ theme: t || null, broken: b === null ? null : b === '1' }); } catch (e) {}
+  }
+  renderVals() {
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+    const view = this.state.view || this.props.initial || 'ready';
+    return {
+      theme: this.props.theme || this.state.theme || 'light',
+      broken: this.state.broken === null ? true : this.state.broken, view,
+      isReady: view === 'ready', isLoading: view === 'loading',
+      showProto: !this.props.noproto,
+      protoStates: [{ id: 'ready', label: 'Plan' }, { id: 'loading', label: 'Loading' }],
+      setView: (v) => this.setState({ view: v }),
+      setTheme: (t) => { save('sn-theme', t); this.setState({ theme: t }); },
+      setBroken: (b) => { save('sn-broken', b ? '1' : '0'); this.setState({ broken: b }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

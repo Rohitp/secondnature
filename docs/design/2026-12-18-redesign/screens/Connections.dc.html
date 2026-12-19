@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Connections</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit}
+</style>
+</helmet>
+<div class="sn-root th" data-theme="{{theme}}">
+<div class="sn-app">
+<dc-import name="Nav" current="connections" broken="{{brokenNotice}}" hint-size="232px,100%"></dc-import>
+<div class="sn-col">
+<dc-import name="Top" broken="{{brokenNotice}}" full="{{yes}}" hint-size="100%,60px"></dc-import>
+<main class="sn-main">
+<div class="sn-head">
+<div>
+<h1 class="th-h1">Connections</h1>
+<p>How each tool gets your lessons, and whether that is working.</p>
+</div>
+</div>
+
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{ false }}">
+<div aria-busy="true"><div class="sn-skel" style="height: 60px; margin-top: 24px"></div><div class="sn-skel" style="height: 60px"></div><div class="sn-skel" style="height: 60px"></div></div>
+</sc-if>
+
+<sc-if value="{{showBody}}" hint-placeholder-val="{{ true }}">
+<section class="sn-sec" aria-labelledby="writer">
+<div class="sn-sec__head"><h2 id="writer">Who writes muninn's notes and lessons</h2><span class="sn-aside">Summaries, suggestions and answers in Ask</span></div>
+<div class="sn-writer">
+<div>
+<div class="sn-agent__role"><span class="sn-tool"><b>CC</b>Claude</span><sc-if value="{{claudeOut}}" hint-placeholder-val="{{ true }}"><x-import component-from-global-scope="Tracehare.Tag" kind="failed">Signed out</x-import></sc-if><sc-if value="{{claudeOk}}" hint-placeholder-val="{{ false }}"><span class="sn-state">Writes now</span></sc-if></div>
+<sc-if value="{{claudeOut}}" hint-placeholder-val="{{ true }}"><p style="margin: 8px 0 0">Signed out since 18 Dec, 14:02. Nothing has been written since. Run <span class="sn-code">claude auth login</span>, or switch to Codex.</p></sc-if>
+<sc-if value="{{claudeIdle}}" hint-placeholder-val="{{ false }}"><p style="margin: 8px 0 0">Signed in.</p></sc-if>
+<p class="th-soft" style="margin: 8px 0 0; font-size: 15px">This month: 412 calls. Covered by your Claude plan; about $23.00 at API prices.</p>
+</div>
+<div>
+<div class="sn-agent__role"><span class="sn-tool"><b>CX</b>Codex</span><sc-if value="{{codexWrites}}" hint-placeholder-val="{{ false }}"><span class="sn-state">Writes now</span></sc-if></div>
+<p style="margin: 8px 0 0">Signed in.</p>
+<p class="th-soft" style="margin: 8px 0 0; font-size: 15px">This month: 18 calls. Covered by your ChatGPT plan; about $1.10 at API prices.</p>
+</div>
+</div>
+<div class="sn-card__acts">
+<sc-if value="{{claudeWrites}}" hint-placeholder-val="{{ true }}"><x-import component-from-global-scope="Tracehare.Button" variant="main" on-click="{{toCodex}}">Switch writing to Codex</x-import></sc-if>
+<sc-if value="{{codexWrites}}" hint-placeholder-val="{{ false }}"><div class="sn-toast" role="status" style="margin-top: 0">Codex writes from now on. The 3 sessions missed since 14:02 are being caught up.</div><x-import component-from-global-scope="Tracehare.Button" variant="outline" on-click="{{toClaude}}">Switch writing back to Claude</x-import></sc-if>
+</div>
+</section>
+
+<section class="sn-sec" aria-labelledby="tools">
+<div class="sn-sec__head"><h2 id="tools">Your tools</h2><span class="sn-aside">From the sessions muninn read</span></div>
+
+<div class="sn-conn">
+<div><span class="sn-tool"><b>CC</b>Claude Code</span><div class="th-soft" style="font-size: 15px; margin-top: 4px">180 sessions</div></div>
+<div class="sn-conn__state"><span class="sn-state">Working</span><div style="margin-top: 6px">Told by hooks at session start and when a word comes up. Last told something 2 h ago.</div></div>
+<div></div>
+</div>
+
+<sc-if value="{{codexOk}}" hint-placeholder-val="{{ true }}">
+<div class="sn-conn">
+<div><span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span><div class="th-soft" style="font-size: 15px; margin-top: 4px">20 sessions</div></div>
+<div class="sn-conn__state"><span class="sn-state">Working</span><div style="margin-top: 6px">Told by hooks at session start and when a word comes up. Last told something 1 min ago. Got no lessons from 26 Nov to 4 Dec, until you approved the hooks.</div></div>
+<div></div>
+</div>
+</sc-if>
+<sc-if value="{{codexBroken}}" hint-placeholder-val="{{ false }}">
+<div class="sn-conn" style="background: var(--failed-tint)">
+<div><span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span><div class="th-soft" style="font-size: 15px; margin-top: 4px">20 sessions</div></div>
+<div class="sn-conn__state"><x-import component-from-global-scope="Tracehare.Tag" kind="failed">Not working</x-import><div style="margin-top: 6px"><b>Codex hasn't run muninn's hooks, so its agents got no lessons in 6 sessions since 26 Nov.</b> In Codex, open Settings → Hooks and approve muninn's entries.</div></div>
+<div><x-import component-from-global-scope="Tracehare.Button" variant="outline" size="small" on-click="{{fixCodex}}">Check again</x-import></div>
+</div>
+</sc-if>
+
+<div class="sn-conn">
+<div><span class="sn-tool sn-tool--cu"><b>CU</b>Cursor</span><div class="th-soft" style="font-size: 15px; margin-top: 4px">12 sessions</div></div>
+<div class="sn-conn__state"><x-import component-from-global-scope="Tracehare.Tag" kind="amber">Partly</x-import><div style="margin-top: 6px">Told by a rules file in each repo. Only “every session” lessons reach it. web-app has the file; shop-api doesn't. Cursor doesn't say when it reads the file, so muninn can't tell if it was told.</div></div>
+<div><x-import component-from-global-scope="Tracehare.CopyButton" value="muninn setup cursor --repo shop-api" label="Copy the fix" size="small"></x-import></div>
+</div>
+
+<div class="sn-conn">
+<div><span class="sn-tool sn-tool--ag"><b>AG</b>Antigravity</span><div class="th-soft" style="font-size: 15px; margin-top: 4px">0 sessions in 30 days</div></div>
+<div class="sn-conn__state"><span class="sn-state sn-state--soft">Not set up</span><div style="margin-top: 6px">Would be told through muninn's MCP server, when an agent asks.</div></div>
+<div><x-import component-from-global-scope="Tracehare.CopyButton" value="muninn setup antigravity" label="Copy the setup command" size="small"></x-import></div>
+</div>
+</section>
+
+
+</sc-if>
+</main>
+</div>
+</div>
+<sc-if value="{{showProto}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Proto" states="{{protoStates}}" current="{{view}}" theme="{{theme}}" broken="{{broken}}" on-state="{{setView}}" on-theme="{{setTheme}}" on-broken="{{setBroken}}" hint-size="0px,0px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["","light","dark","contrast"],"default":""},"initial":{"editor":"enum","options":["ready","codex","loading"],"default":"ready"},"noproto":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: null, writer: 'claude', theme: null, broken: null }; }
+  componentDidMount() {
+    try { const t = localStorage.getItem('sn-theme'); const b = localStorage.getItem('sn-broken'); this.setState({ theme: t || null, broken: b === null ? null : b === '1' }); } catch (e) {}
+  }
+  renderVals() {
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+    const view = this.state.view || this.props.initial || 'ready';
+    const broken = this.state.broken === null ? true : this.state.broken;
+    const w = this.state.writer;
+    return {
+      theme: this.props.theme || this.state.theme || 'light', broken, view,
+      brokenNotice: broken && w === 'claude',
+      isLoading: view === 'loading', showBody: view !== 'loading',
+      codexOk: view !== 'codex', codexBroken: view === 'codex',
+      fixCodex: () => this.setState({ view: 'ready' }),
+      claudeWrites: w === 'claude', codexWrites: w === 'codex',
+      claudeOut: broken, claudeOk: !broken && w === 'claude', claudeIdle: !broken && w !== 'claude', yes: true,
+      toCodex: () => this.setState({ writer: 'codex' }),
+      toClaude: () => this.setState({ writer: 'claude' }),
+      showProto: !this.props.noproto,
+      protoStates: [{ id: 'ready', label: 'Claude signed out' }, { id: 'codex', label: 'Codex not connected' }, { id: 'loading', label: 'Loading' }],
+      setView: (v) => this.setState({ view: v }),
+      setTheme: (t) => { save('sn-theme', t); this.setState({ theme: t }); },
+      setBroken: (b) => { save('sn-broken', b ? '1' : '0'); this.setState({ broken: b }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

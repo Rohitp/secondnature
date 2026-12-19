@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A run</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/tracehare/tokens.css">
+<link rel="stylesheet" href="ds/tracehare/components/bundle.css">
+<script src="ds/tracehare/components/bundle.js"></script>
+<link rel="stylesheet" href="sn.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit}
+</style>
+</helmet>
+<div class="sn-root th" data-theme="{{theme}}">
+<div class="sn-app">
+<dc-import name="Nav" current="agents" broken="{{broken}}" hint-size="232px,100%"></dc-import>
+<div class="sn-col">
+<dc-import name="Top" broken="{{broken}}" hint-size="100%,60px"></dc-import>
+<main class="sn-main">
+<div class="sn-head">
+<div style="max-width: 820px">
+<a class="th-link" href="Board.dc.html" style="font-size: 15px">‹ Agents</a>
+<div class="th-cap" style="margin-top: 10px">Run · shop-api · <span class="th-mono">feat/refunds</span></div>
+<sc-if value="{{isDone}}" hint-placeholder-val="{{ true }}"><h1 class="th-h2" style="margin-top: 6px; font-size: 30px; line-height: 1.2">Coordinator, builder and reviewer worked 74 min on feat/refunds. The reviewer sent work back once. About $11.40.</h1></sc-if>
+<sc-if value="{{isGoing}}" hint-placeholder-val="{{ false }}"><h1 class="th-h2" style="margin-top: 6px; font-size: 30px; line-height: 1.2">Coordinator, builder, reviewer and fixer have worked 41 min so far. The fixer is waiting for you. About $6.20.</h1></sc-if>
+</div>
+<a class="th-btn th-btn--quiet th-btn--small" href="#steps">Open step by step in Tracehare</a>
+</div>
+
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{ false }}">
+<div aria-busy="true"><div class="sn-skel" style="height: 60px; margin-top: 20px"></div><div class="sn-skel" style="height: 200px"></div></div>
+</sc-if>
+
+<sc-if value="{{showBody}}" hint-placeholder-val="{{ true }}">
+<div style="margin-top: 16px">
+<x-import component-from-global-scope="Tracehare.FactStrip" facts="{{facts}}"></x-import>
+<p class="th-soft" style="font-size: 15px; margin: 8px 0 0">{{tokenLine}}</p>
+</div>
+
+<section class="sn-sec" aria-labelledby="wrong">
+<div class="sn-sec__head"><h2 id="wrong">What went wrong</h2></div>
+<div class="sn-rows">
+<div class="sn-row">
+<div>
+<div class="sn-row__title">The reviewer <details class="sn-word"><summary>sent the builder's work back</summary><span>Sent back: a reviewer returned work to the agent that made it, with a reason, instead of approving it.</span></details> once: “missing test for limit = 0”.</div>
+<div class="sn-row__sub">At 38 min. The builder added the test and handed it back 9 min later; the reviewer approved it at 60 min.</div>
+<sc-if value="{{suggested}}" hint-placeholder-val="{{ false }}"><div class="sn-toast" role="status">Added to review: “Write a test for the zero case of every limit you add.”</div></sc-if>
+</div>
+<div class="sn-row__side"><x-import component-from-global-scope="Tracehare.Button" variant="outline" size="small" on-click="{{suggest}}">Suggest a lesson for builders</x-import></div>
+</div>
+<div class="sn-row"><div><div class="sn-row__title">No fixes after approval. No corrections from you.</div></div></div>
+</div>
+</section>
+
+<section class="sn-sec" aria-labelledby="lanes">
+<div class="sn-sec__head"><h2 id="lanes">Who worked when</h2><span class="sn-aside">One lane per role, side by side in time</span></div>
+<div class="sn-axis"><span></span><div class="sn-axis__ticks"><span>0</span><span>15 min</span><span>30 min</span><span>45 min</span><span>60 min</span><span>74 min</span></div></div>
+<div class="sn-lanes" role="img" aria-label="Coordinator worked from 0 to 4 min and 60 to 74 min. Builder worked 4 to 30 min, waited for review, fixed after the send-back from 38 to 47 min. qa subagent 22 to 26 min. Reviewer in Codex worked 30 to 38 min, sent work back at 38 min, and reviewed again 47 to 60 min.">
+<div class="sn-lane"><div class="sn-lane__name">coordinator <span class="sn-tool"><b>CC</b>Claude Code</span></div><div class="sn-lane__track"><i class="sn-seg" style="left: 0%; width: 5.4%"></i><i class="sn-seg sn-seg--wait" style="left: 5.4%; width: 75.7%"></i><i class="sn-seg" style="left: 81.1%; width: 18.9%"></i></div></div>
+<div class="sn-lane"><div class="sn-lane__name">builder <span class="sn-tool"><b>CC</b>Claude Code</span></div><div class="sn-lane__track"><i class="sn-seg" style="left: 5.4%; width: 35.1%"></i><i class="sn-seg sn-seg--wait" style="left: 40.5%; width: 10.8%"></i><i class="sn-seg sn-seg--back" style="left: 51.4%; width: 12.2%"></i><i class="sn-seg sn-seg--wait" style="left: 63.5%; width: 17.6%"></i></div></div>
+<div class="sn-lane"><div class="sn-lane__name" style="padding-left: 28px">qa <span class="th-soft" style="font-weight: 400">subagent</span></div><div class="sn-lane__track"><i class="sn-seg" style="left: 29.7%; width: 5.4%; background: var(--sub-1)"></i></div></div>
+<div class="sn-lane"><div class="sn-lane__name">reviewer <span class="sn-tool sn-tool--cx"><b>CX</b>Codex</span></div><div class="sn-lane__track"><i class="sn-seg" style="left: 40.5%; width: 10.8%"></i><i class="sn-mark" style="left: 51.2%"></i><i class="sn-seg" style="left: 63.5%; width: 17.6%"></i></div></div>
+</div>
+<div class="sn-key"><span><i style="background: var(--ink)"></i>working</span><span><i class="sn-seg--wait" style="box-shadow: inset 0 0 0 1.5px var(--last-run); background-image: repeating-linear-gradient(90deg,transparent 0 4px,var(--hairline) 4px 5px)"></i>waiting</span><span><i style="background: var(--changed)"></i>fixing after a send-back</span><span><i style="background: var(--changed); width: 3px"></i>sent back</span><span><i style="background: var(--sub-1)"></i>subagent</span></div>
+</section>
+
+<section class="sn-sec" aria-labelledby="told">
+<div class="sn-sec__head"><h2 id="told">What muninn told each agent</h2><span class="sn-aside">And whether it helped</span></div>
+<div class="sn-scroll">
+<table class="sn-table" style="min-width: 720px">
+<thead><tr><th scope="col" style="width: 16%">Agent</th><th scope="col" style="width: 38%">Told</th><th scope="col" style="width: 16%">When</th><th scope="col" style="width: 30%">Did it help?</th></tr></thead>
+<tbody>
+<tr><td>builder <span class="sn-tool"><b>CC</b></span></td><td><a href="Lesson.dc.html">Run tests with <span class="sn-code">pnpm test --run</span>, never bare <span class="sn-code">vitest</span></a></td><td>At the start</td><td>Yes. It ran <span class="sn-code">pnpm test --run</span> every time.</td></tr>
+<tr><td>reviewer <span class="sn-tool sn-tool--cx"><b>CX</b></span></td><td><a href="Lesson.dc.html">Explain any tool, setting or label in plain words before naming it</a></td><td>At the start</td><td>Can't tell. Nothing needed explaining in this run.</td></tr>
+<tr><td>coordinator <span class="sn-tool"><b>CC</b></span></td><td><a href="Lesson.dc.html">Before pushing, fetch and check <span class="sn-code">main</span> moved</a></td><td>When “push” came up, at 71 min</td><td>Yes. <span class="sn-code">main</span> had moved; it rebased before pushing.</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="sn-sec" aria-labelledby="steps" id="steps">
+<div class="sn-sec__head"><h2>Builder, step by step</h2><span class="sn-aside">Steps grouped, long waits folded</span></div>
+<div class="sn-step"><span class="th-soft">4 min</span><b>Read the plan</b><span>Read where the last session on <span class="sn-code">feat/refunds</span> left off, and the branch plan.</span></div>
+<div class="sn-step"><span class="th-soft">6 min</span><b>Edited 7 files</b><span>In <span class="sn-code">src/refunds</span>: limits, the service and its routes.</span></div>
+<div class="sn-step"><span class="th-soft">12 min</span><b>Ran the tests</b><span>Ran <span class="sn-code">pnpm test --run</span> 6 times, 5 failed. The last one passed after a fix to <span class="sn-code">limits.ts</span>. <x-import component-from-global-scope="Tracehare.Button" variant="quiet" size="small" on-click="{{wrong}}">The agent got this wrong</x-import></span></div>
+<sc-if value="{{wrongOpen}}" hint-placeholder-val="{{ false }}"><div class="sn-toast" role="status">Added to review, first in line. The step is saved, and later sessions are checked against it.</div></sc-if>
+<div class="sn-step"><span class="th-soft">22 min</span><b>Started qa</b><span>The qa subagent ran 14 cases. All passed.</span></div>
+<div class="sn-step"><span class="th-soft">30 min</span><b>Handed to reviewer</b><span>Note: “tests pass, handing to reviewer”.</span></div>
+<div class="sn-fold">Waited 8 min for the reviewer. <button type="button" class="th-link">Show</button></div>
+<div class="sn-step"><span class="th-soft">38 min</span><b>Sent back</b><span>Reviewer: “missing test for limit = 0”.</span></div>
+<div class="sn-step"><span class="th-soft">39 min</span><b>Added the test</b><span>Edited 1 file, ran <span class="sn-code">pnpm test --run</span> twice, both passed.</span></div>
+<div class="sn-step"><span class="th-soft">47 min</span><b>Handed back</b><span>Note: “added the limit = 0 test”.</span></div>
+<div class="sn-fold">Waited 13 min for the reviewer, then the coordinator. <button type="button" class="th-link">Show</button></div>
+</section>
+
+<section class="sn-sec" aria-labelledby="asked2">
+<div class="sn-sec__head"><h2 id="asked2">What agents asked muninn</h2></div>
+<div class="sn-rows">
+<div class="sn-row"><div>The coordinator looked up “how we split work between Claude and Codex” and found 10 matches.</div><div class="sn-row__side">at 1 min</div></div>
+<div class="sn-row"><div>The builder read where the last session on <span class="sn-code">feat/refunds</span> left off.</div><div class="sn-row__side">at 4 min</div></div>
+<div class="sn-row"><div>The reviewer looked up “refund limits” and found 2 lessons and 1 earlier run.</div><div class="sn-row__side">at 31 min</div></div>
+</div>
+</section>
+</sc-if>
+</main>
+</div>
+</div>
+<sc-if value="{{showProto}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Proto" states="{{protoStates}}" current="{{view}}" theme="{{theme}}" broken="{{broken}}" on-state="{{setView}}" on-theme="{{setTheme}}" on-broken="{{setBroken}}" hint-size="0px,0px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["","light","dark","contrast"],"default":""},"initial":{"editor":"enum","options":["done","going","loading"],"default":"done"},"noproto":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":2300}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: null, suggested: false, wrong: false, theme: null, broken: null }; }
+  componentDidMount() {
+    try { const t = localStorage.getItem('sn-theme'); const b = localStorage.getItem('sn-broken'); const r = localStorage.getItem('sn-run'); localStorage.removeItem('sn-run'); this.setState({ theme: t || null, broken: b === null ? null : b === '1', view: r || null }); } catch (e) {}
+  }
+  renderVals() {
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+    const view = this.state.view || this.props.initial || 'done';
+    const theme = this.props.theme || this.state.theme || 'light';
+    const broken = this.state.broken === null ? true : this.state.broken;
+    const going = view === 'going';
+    return {
+      theme, broken, view,
+      isDone: view === 'done', isGoing: going, isLoading: view === 'loading', showBody: view !== 'loading',
+      facts: [
+        { label: 'Started', value: going ? 'Today 19:17' : 'Yesterday 15:10' },
+        { label: 'Took', value: going ? '41 min so far' : '74 min' },
+        { label: 'Cost', value: going ? 'about $6.20' : 'about $11.40' },
+        { label: 'Tokens', value: going ? '5.1 million' : '9.6 million' },
+        { label: 'Agents', value: going ? '4 and 1 subagent' : '3 and 1 subagent' }
+      ],
+      tokenLine: going ? 'Tokens: what agents read and wrote. Most of it is context agents read.' : 'Tokens: what agents read and wrote. 8.9 of the 9.6 million were context agents read; 0.7 million were what they wrote.',
+      suggested: this.state.suggested, suggest: () => this.setState({ suggested: true }),
+      wrongOpen: this.state.wrong, wrong: () => this.setState({ wrong: true }),
+      showProto: !this.props.noproto,
+      protoStates: [{ id: 'done', label: 'Finished' }, { id: 'going', label: 'Still going' }, { id: 'loading', label: 'Loading' }],
+      setView: (v) => this.setState({ view: v }),
+      setTheme: (t) => { save('sn-theme', t); this.setState({ theme: t }); },
+      setBroken: (b) => { save('sn-broken', b ? '1' : '0'); this.setState({ broken: b }); }
+    };
+  }
+}
+</script>
+</body>
+</html>
