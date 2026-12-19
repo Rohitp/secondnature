@@ -9,6 +9,7 @@ import { repoIdentity } from "../src/repo/identity.js";
 import { reviewAdded, uncheckedLessons } from "../src/store/agent-lessons.js";
 import { openDb } from "../src/store/db.js";
 import { applyEdit, createLesson, ensureRepo, getLesson, listLessons, waitingEdits } from "../src/store/lessons.js";
+import { review } from "../src/ui/review.js";
 import { routes } from "../src/ui/routes-records.js";
 import { fakeEmbed, tmp, useHome } from "./helpers.js";
 
@@ -135,6 +136,20 @@ describe("agent lessons", () => {
     expect(await add({ text: "Inside the container run browser checks." })).toContain("rejected or removed");
     expect(await added()).toHaveLength(0);
   });
+  it("restores the unchecked lesson, quote and keywords when a removal is undone", async () => {
+    await add();
+    const q = new URLSearchParams({ repo });
+    const list = () => routes["GET /api/lessons/added"]!(db, q, {});
+    const before = await list();
+    expect(before).toMatchObject([{ added: { quote: rule.quote, tool: expect.any(String), created_at: expect.any(String) },
+      triggers: ["browser"], agent_name: "builder", checked_at: null }]);
+    q.set("id", (await added())[0]!.id);
+    const result = await routes["POST /api/lessons/:id/remove"]!(db, q, {}) as { undo: string };
+    expect(await list()).toEqual([]);
+    await review(db, { action: "undo", id: result.undo });
+    expect(await list()).toEqual(before);
+  });
+
   it.each(["check", "remove", "edit"])("supports the HTTP %s action", async action => {
     await add();
     const q = new URLSearchParams({ repo });

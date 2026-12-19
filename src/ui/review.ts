@@ -1,5 +1,6 @@
 import type { Client, Row } from "@libsql/client";
 import { randomUUID } from "node:crypto";
+import { decideAdded } from "../store/agent-lessons.js";
 import { settings } from "../config.js";
 import {
   addEvidence,
@@ -94,8 +95,7 @@ export async function review(db: Client, b: Choice) {
     await syncCursor(db);
     return { ok: true };
   }
-  const token = randomUUID();
-  const revert = await atomic(db, async (tx) => {
+  return withUndo(db, async (tx) => {
     const l = await getLesson(tx, b.id);
     const edit = b.edit ? await getEdit(tx, b.edit) : null;
     const older = b.into ? await getLesson(tx, b.into) : null;
@@ -161,6 +161,24 @@ export async function review(db: Client, b: Choice) {
         });
       }
     } else throw new Error("Choose what to keep first.");
+    return before;
+  });
+}
+
+export async function reviewAgentLesson(db: Client, id: string, action: "check" | "edit" | "remove", text?: string, at?: string) {
+  const result = await withUndo(db, async (tx) => {
+    const before = await snapshot(tx, id);
+    if (before.lesson?.id !== id) throw new Error("That lesson is gone.");
+    await decideAdded(tx, id, action, text, at);
+    return [before];
+  });
+  return { ...result, ok: true, id };
+}
+
+async function withUndo(db: Client, change: (tx: Client) => Promise<Awaited<ReturnType<typeof snapshot>>[]>) {
+  const token = randomUUID();
+  const revert = await atomic(db, async (tx) => {
+    const before = await change(tx);
     const signature = async (c: Client) =>
       JSON.stringify(
         await Promise.all(

@@ -13,6 +13,8 @@ Use these words everywhere, in the UI, docs and messages. The explanation is the
 | subagent | An agent another agent started for one small job. It ends when the job is done. |
 | sent back | A reviewer returned work to the agent that made it, with a reason, instead of approving it. |
 | claim | An agent marks a task as its own, so no other agent starts it. The mark lasts 30 min unless the agent posts a note. |
+| added by an agent | An agent saved this from something you said. It's told to agents now; check it, edit it or remove it. |
+| decision | Something agents on this branch must know, recorded by an agent. Later agents on the branch are told it when they start. |
 
 ## Other words
 

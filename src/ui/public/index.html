@@ -71,10 +71,12 @@ const tools = {
   antigravity: ["AG", "Antigravity"],
 };
 function mark(tool, name) {
-  const t = tools[tool];
+  const t = Object.hasOwn(tools, tool) && tools[tool];
   return t ? `<span class="sn-tool"><b>${t[0]}</b>${name || t[1]}</span>` : esc(tool);
 }
 const words = {
+  added: ["added by an agent", "An agent saved this from something you said. It's told to agents now; check it, edit it or remove it."],
+  decision: ["decision", "Something agents on this branch must know, recorded by an agent. Later agents on the branch are told it when they start."],
   always: [
     "every session",
     "Told at the start of each session, before the agent does anything. Up to 10 per repo and 5 shared by every repo, so the start stays short.",
@@ -124,6 +126,7 @@ function error(e) {
   $("#error").innerHTML =
     `<div class="sn-line">${esc(/^(This |That |Every session|The file|A lesson|Open Codex|Choose |Pick |Run )/.test(e.message) ? e.message : "Couldn't finish that. Check that muninn is running and try again.")} ${btn("reload", "Reload the page", "quiet")}</div>`;
 }
+const reviewCount = () => queue.length + data.added.length;
 const waiting = () => data.working.filter((w) => w.state === "waiting" && w.from === "note");
 const writer = () =>
   data.settings.writer || (data.settings.found.claude ? "claude" : data.settings.found.codex ? "codex" : "");
@@ -146,8 +149,8 @@ function shell() {
   $("nav").innerHTML =
     link("home", 'secondnature <span class="th-mono">muninn</span>', "sn-brand") +
     picker +
-    `<div class="sn-nav__list">${item("home")}${item("agents", wait && wait + " waiting for you")}${item("review", queue.length)}${item("lessons")}${item("branches")}</div><div class="sn-nav__foot">${item("connections", flag)}${item("settings")}<div class="sn-nav__note">${scan.running ? "Reading sessions…" : scan.lastLearn ? "Read your sessions " + date(scan.lastLearn, true) + "." : "No sessions read yet."}</div></div>`;
-  if (oldCount && oldCount !== String(queue.length)) $('a[href="#review"] .sn-flag')?.classList.add("updated");
+    `<div class="sn-nav__list">${item("home")}${item("agents", wait && wait + " waiting for you")}${item("review", reviewCount())}${item("lessons")}${item("branches")}</div><div class="sn-nav__foot">${item("connections", flag)}${item("settings")}<div class="sn-nav__note">${scan.running ? "Reading sessions…" : scan.lastLearn ? "Read your sessions " + date(scan.lastLearn, true) + "." : "No sessions read yet."}</div></div>`;
+  if (oldCount && oldCount !== String(reviewCount())) $('a[href="#review"] .sn-flag')?.classList.add("updated");
   $("header").innerHTML =
     link(
       "ask",
@@ -180,11 +183,17 @@ function summary() {
     ? `You kept ${n}. ${c.worked} stopped the problem they were kept for. ${c.came_back} came back.${c.too_early ? ` For ${c.too_early}, muninn can't tell yet. There aren't enough sessions to check.` : ""}`
     : "No lessons kept yet.";
 }
+function age(at) {
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 60000));
+  return minutes < 1 ? "just now" : minutes < 60 ? minutes + " min ago" : Math.floor(minutes / 60) + " h ago";
+}
 const working = (ws) =>
   join(ws, (w) =>
     row(
-      esc(w.name) + " · " + esc(w.doing || "Working"),
-      short(w.repo || id) + " · " + esc(w.branch) + " · " + date(w.at, true),
+      esc(w.name) + (["note", "record"].includes(w.from) && w.doing
+        ? " · " + esc(w.doing) + " · " + age(w.at)
+        : ": working, no note yet"),
+      short(w.repo || id) + (w.branch ? " · " + esc(w.branch) : ""),
       w.state === "waiting"
         ? tag("Waiting for you")
         : w.state === "done"
@@ -197,9 +206,13 @@ const working = (ws) =>
   ) || "No agents working right now.";
 function home() {
   const w = waiting()[0],
-    n = queue.length;
+    n = reviewCount(),
+    next = [
+      queue.length && count(queue.length, "suggestion") + " to review",
+      data.added.length && count(data.added.length, "lesson") + " added by agents to check",
+    ].filter(Boolean).join(" and ") + ".";
   return (
-    `<section class="sn-next"><div><div class="th-cap">Next${w ? " · waiting for you" : ""}</div><h1 class="sn-next__say">${w ? esc(w.doing) : n ? count(n, "suggestion") + " to review." : "Nothing needs you."}</h1><p>${w ? esc(w.name) + " · " + short(w.repo || id) + " · " + esc(w.branch) : n ? "Best first. Agents are told nothing new until you keep it." : "New suggestions will show here."}</p></div><div class="sn-next__acts">${w ? btn("copy", "Copy", "", w.doing) + link("agents", "See all agents", "th-btn th-btn--outline") : n ? link("review", "Review the suggestions", "th-btn") : ""}</div>${w && n ? link("review", "After that, " + count(n, "suggestion") + " to review.") : ""}</section>` +
+    `<section class="sn-next"><div><div class="th-cap">Next${w ? " · waiting for you" : ""}</div><h1 class="sn-next__say">${w ? esc(w.doing) : n ? next : "Nothing needs you."}</h1><p>${w ? esc(w.name) + " · " + short(w.repo || id) + " · " + esc(w.branch) : n ? data.added.length ? "Agents already get the lessons they added." : "Best first. Agents are told nothing new until you keep it." : "New suggestions will show here."}</p></div><div class="sn-next__acts">${w ? btn("copy", "Copy", "", w.doing) + link("agents", "See all agents", "th-btn th-btn--outline") : n ? link("review", data.added.length ? "Open Review" : "Review the suggestions", "th-btn") : ""}</div>${w && n ? link("review", "After that, " + next) : ""}</section>` +
     sec("Agents right now", working(data.working), w ? "" : link("agents", "See all agents")) +
     sec(
       "Recent sessions",
@@ -301,16 +314,67 @@ async function prepare(l) {
   } else l.after = l.text;
   l.ready = true;
 }
+function addedTags(l, explain = false) {
+  if (l.added_by !== "agent") return "";
+  return tag(explain ? word("added", true) : "Added by an agent", "soft") +
+    (l.checked_at ? "" : " " + tag("not checked yet", "outline"));
+}
+function byline(name, source) {
+  return [esc(name), mark(source.tool), date(source.created_at, true)].filter(Boolean).join(" · ");
+}
+function addedCards() {
+  if (!data.added.length) return "";
+  return sec("Added by agents · not checked yet", join(data.added, (l) => {
+    const action = (key, label, style = "outline") =>
+      btn(key, label + ' <span class="th-kbd">' + key.toUpperCase() + "</span>", style, l.id);
+    return `<article class="sn-card" tabindex="0" data-added="${esc(l.id)}">
+      <div class="sn-card__kind">${byline(l.agent_name, l.added)}</div>
+      <h3 class="sn-card__tell">${esc(l.text)}</h3>
+      ${l.added.quote ? '<q>' + esc(l.added.quote) + '</q>' : ""}
+      <div class="sn-card__say"><b>Why:</b> ${esc(l.why)}<br>
+      <b>When:</b> ${word(route(l))}${l.triggers.length ? " (“" + esc(l.triggers.join("”, “")) + "”)" : ""}, in ${scope(l)}.</div>
+      ${editing === l.id ? editor(l.text) : `<div class="sn-card__acts">${action("k", "Keep as is", "")}${action("e", "Edit the words", "quiet")}${action("d", "Remove")}${action("→", "Skip for now", "quiet")}</div>`}
+    </article>`;
+  }));
+}
+async function chooseAdded(k, lessonId, text) {
+  const l = data.added.find(item => item.id === lessonId);
+  if (!l || k === "s" || (editing && k !== "save")) return;
+  const token = epoch;
+  if (k === "e") {
+    editing = l.id;
+    main.innerHTML = review();
+    $("#words").focus();
+    return;
+  }
+  const action = { k: "check", d: "remove", save: "edit" }[k];
+  const result = action && await post(path("lessons", l.id, action), { text, at: l.updated_at });
+  if (token !== epoch) return;
+  editing = false;
+  const label = { k: "Kept as is.", d: "Removed the lesson.", save: "Saved the words.", "→": "Skipped for now." }[k];
+  choices.push({ l, k, agent: true, label, token: result?.undo, queue, added: data.added });
+  data.added = data.added.filter(item => item !== l);
+  // A suggestion can target this same lesson. Keep its comparison and actions current.
+  if (k === "d" || k === "save") {
+    queue = queue.flatMap(item => {
+      if (item.edit && item.id === l.id) return k === "d" ? [] : [{ ...item, text, ready: false }];
+      if (item.similar?.id === l.id) return [{ ...item, ready: false, target: null, similar: k === "d" ? null : item.similar }];
+      return [item];
+    });
+  }
+  await drawReview();
+}
 function review() {
   const [l, next] = queue,
     last = choices.at(-1),
-    n = choices.length;
+    n = choices.filter(c => !c.agent).length;
   const top =
     head(
-      "Review suggestions",
-      "Best first. Agents are told nothing new until you keep it.",
+      "Review",
+      data.added.length ? "Agents already get the lessons they added." : l ? "Best first. Agents are told nothing new until you keep it." : "",
       l ? `<b>${n + 1} of ${queue.length + n}</b>` : "",
     ) + (last ? `<div class="sn-toast" role="status">${last.label} ${btn("undo", "Undo", "quiet")}</div>` : "");
+  if (!l && data.added.length) return top + addedCards();
   if (!l)
     return (
       top +
@@ -341,7 +405,7 @@ function review() {
     else
       body += `<p class="sn-row__sub">Can it be checked? ${["confused", "friction"].includes(l.signal) ? "Can’t tell yet. The messages cover different problems." : l.evidence.length ? "muninn checks later sessions for the same problem." : "Can’t tell yet. No examples were saved."}</p>`;
   }
-  if (editing) body += editor(l.after, t ? null : how);
+  if (editing === true) body += editor(l.after, t ? null : how);
   else
     body += `<div class="sn-card__acts">${l.payload && !l.files ? "" : action("k", t ? "Update the kept lesson" : l.payload ? (l.kind === "guard" ? "Add the rule" : "Apply the change") : "Keep the lesson", "")}${t ? action("s", "Keep it as a separate lesson") : ""}${action("d", "Don't keep")}${l.payload ? "" : action("e", "Edit the words", "quiet")}${action("→", "Skip for now", "quiet")}</div>`;
   if (t)
@@ -351,7 +415,7 @@ function review() {
     `<article class="sn-card">${body}${evidence(t ? t.evidence : l.evidence, t ? l.fresh : [])}</article>` +
     (next
       ? `<div class="sn-under"><div class="th-cap">Next · ${kind(next)}</div><p class="sn-card__tell">${esc(next.edit?.after || next.text || next.title)}</p></div>`
-      : "")
+      : "") + addedCards()
   );
 }
 function editor(text, how) {
@@ -397,6 +461,7 @@ async function choose(k) {
     l,
     k,
     token: result?.undo,
+    queue, added: data.added,
     label:
       k === "→"
         ? "Skipped for now."
@@ -410,7 +475,8 @@ async function choose(k) {
                 ? "Applied the change."
                 : "Kept the lesson.",
   });
-  queue.shift();
+  queue = queue.slice(1);
+  if (k === "k" && l.target) data.added = data.added.filter(item => item.id !== l.target.id);
   await drawReview();
 }
 async function undo() {
@@ -423,7 +489,9 @@ async function undo() {
       : post("review", { id: c.token, action: "undo" }));
   if (token !== epoch) return;
   choices.pop();
-  queue.unshift(c.l);
+  queue = c.queue;
+  data.added = c.added;
+  editing = false;
   await drawReview();
 }
 async function drawReview() {
@@ -468,7 +536,7 @@ function lessons() {
               )
             : link(
                 path("lesson", l.id),
-                `<div><div class="sn-lesson__words">${esc(l.text)}</div><div class="sn-row__sub">Why: ${why(l)} ${pending(l) ? "<b>1 suggested edit waits in Review.</b>" : ""}</div><div class="sn-meta">${scope(l)} · Kept ${kept(l)} ${join([...new Set([...l.toldTools, ...l.evidence.map((q) => q.tool)])], (t) => mark(t))}</div></div><div class="sn-lesson__work">${result(l)}</div>`,
+                `<div><div class="sn-lesson__words">${esc(l.text)}</div><div class="sn-row__sub">Why: ${why(l)} ${pending(l) ? "<b>1 suggested edit waits in Review.</b>" : ""}</div><div class="sn-meta">${addedTags(l)} ${scope(l)} · ${l.added_by === "agent" && !l.checked_at ? "Added" : "Kept"} ${kept(l)} ${join([...new Set([...l.toldTools, ...l.evidence.map((q) => q.tool)])], (t) => mark(t))}</div></div><div class="sn-lesson__work">${result(l)}</div>`,
                 "sn-lesson",
               ),
         ),
@@ -500,11 +568,12 @@ function lesson() {
     ai +
     "</div>" +
     head(esc(l.text)) +
+    (l.added ? `<div class="sn-meta">${addedTags(l, true)} ${byline(l.agent_name, l.added)}</div>` : "") +
     (pending(l) ? "<p>1 suggested edit waits. " + link("review", "Review it") + "</p>" : "") +
     (editing === "text"
       ? editor(l.text)
       : `<div class="sn-card__acts">${btn("edit", "Edit the words")}${btn("toggle", l.off ? "Start telling agents" : "Stop telling agents")}</div>`) +
-    sec("Why it exists", why(l) + " " + (l.evidence.length ? "“" + esc(l.evidence[0].quote) + "”" : "")) +
+    sec("Why it exists", why(l) + " " + (l.added?.quote || l.evidence.length ? "“" + esc(l.added?.quote || l.evidence[0].quote) + "”" : "")) +
     sec(
       "When it's told",
       word(route(l), true) +
@@ -526,7 +595,7 @@ function lesson() {
     ) +
     sec(
       "Changes",
-      join(l.history, (h) => row(esc(h.text), esc(h.why), date(h.decided_at))) || "No edits kept yet.",
+      join(l.history, (h) => row(esc(h.text), esc(h.why), (h.by ? esc(h.by === "person" ? "You" : h.by.replace(/^agent:/, "")) + " · " : "") + date(h.decided_at, true))) || "No edits kept yet.",
     ) +
     evidence(l.evidence)
   );
@@ -810,9 +879,17 @@ function branches() {
     sec("Where it stands", esc(x.status?.text || "No update yet.") + working(p.working)) +
     sec("Next", join(x.open, (o) => row(esc(o.text), "", date(o.created_at))) || "No open tasks.") +
     sec(
-      "Decisions",
-      join(p.history.decisions, (d) => row(esc(d.what), esc(d.why), date(d.at))) || "No decisions recorded.",
+      "Decisions on this branch",
+      join(data.records, r => row(
+        tag(r.kind === "decision" ? word("decision") : esc(r.kind), "soft") + " " + esc(r.text),
+        esc(r.why) + (r.quote ? "<br><q>" + esc(r.quote) + "</q>" : ""),
+        byline(r.who, r),
+      )) || `<p class="sn-row__sub">No decisions recorded in the last 7 days. Agents record them here with muninn's record tool.</p>`,
     ) +
+    (p.history.decisions.length ? sec(
+      "Decisions in the plan",
+      join(p.history.decisions, (d) => row(esc(d.what), esc(d.why), date(d.at))),
+    ) : "") +
     sec(
       "Done",
       join(p.history.outcomes, (o) => row(esc(o.title), esc(o.result), date(o.at))) +
@@ -916,6 +993,7 @@ async function load() {
     scan: api("scan"),
     tools: api("tools", { summary: page === "connections" ? 1 : 0 }),
     working: api("working"),
+    added: api("lessons/added"),
     suggestions: api("lessons", { batch: 1 }),
     proposals: api("proposals"),
   };
@@ -926,6 +1004,8 @@ async function load() {
     requests.week = api("insights").catch(() => null);
   }
   if (page === "branches" && id) {
+    requests.plan = api("plan", { repo: id, branch: part || "" });
+    requests.records = requests.plan.then(p => api("records", { repo: id, branch: p.branch })).catch(() => []);
     requests.handoffs = api("handoffs", { repo: id });
     requests.pr = api("pr-why", { repo: id, branch: part }).catch(() => null);
   }
@@ -935,10 +1015,7 @@ async function load() {
     requests.applied = api("proposals", { all: 1 });
   }
   if (page === "lesson") requests.lesson = api("lesson", { id });
-  if (page === "branches") {
-    if (id) requests.plan = api("plan", { repo: id, branch: part || "" });
-    else requests.branches = api("branches");
-  }
+  if (page === "branches" && !id) requests.branches = api("branches");
   if (page === "agents" || page === "run" || (page === "branches" && id))
     requests.runs = api("runs", { repo: page === "branches" ? id : repo, all: 1, limit: 100 });
   if (page === "ask") {
@@ -965,7 +1042,7 @@ async function load() {
   scrollTo(0, 0);
 }
 async function act(k, v, el) {
-  if (["k", "d", "e", "s", "→"].includes(k)) return choose(k);
+  if (["k", "d", "e", "s", "→"].includes(k)) return v ? chooseAdded(k, v) : choose(k);
   if (k === "undo") return undo();
   if (k === "copy") {
     await navigator.clipboard.writeText(v);
@@ -1007,6 +1084,7 @@ async function act(k, v, el) {
       return;
     }
     if (page === "review") {
+      if (typeof editing === "string") return chooseAdded("save", editing, text);
       if ($("#route")) {
         const route = $("#route").value;
         const keywords = $("#keywords")
@@ -1122,7 +1200,9 @@ document.onkeydown = (e) => {
     return;
   if (["k", "s", "d", "e", "arrowright"].includes(key)) {
     e.preventDefault();
-    perform(() => choose(key === "arrowright" ? "→" : key));
+    const added = e.target.closest("[data-added]")?.dataset.added || (!queue.length && data.added?.[0]?.id);
+    const k = key === "arrowright" ? "→" : key;
+    perform(() => added ? chooseAdded(k, added) : choose(k));
   }
 };
 onhashchange = () => load().catch(error);
@@ -1138,8 +1218,8 @@ setInterval(async () => {
     return;
   const token = epoch;
   try {
-    const [working, scan] = await Promise.all([api("working"), api("scan")]);
-    if (token === epoch && JSON.stringify([working, scan]) !== JSON.stringify([data.working, data.scan]))
+    const [working, scan, added] = await Promise.all([api("working"), api("scan"), api("lessons/added")]);
+    if (token === epoch && JSON.stringify([working, scan, added]) !== JSON.stringify([data.working, data.scan, data.added]))
       await load();
   } catch {}
 }, 30000);
