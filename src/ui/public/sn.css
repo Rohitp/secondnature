@@ -344,3 +344,26 @@ details.sn-word>span{position:static;width:auto}
 /* PlainWord explanations inside tags use the same sentence case as the rest of the page. */
 .th-tag .sn-word>span{white-space:normal;text-transform:none;letter-spacing:normal}
 .th-tag details.sn-word{text-transform:inherit;letter-spacing:inherit}
+
+/* The board and run share the same narrow layout as Home. */
+.sn-agent,.sn-task,.sn-step,.sn-quiet-line,.sn-lane__name,.sn-next{overflow-wrap:anywhere}
+.sn-quiet-line{flex-wrap:wrap}
+.sn-answer[data-question]{max-width:640px}
+.sn-answer[data-question] .th-btn{white-space:normal;overflow-wrap:anywhere}
+.sn-answer[data-question] .th-soft{font-size:14px}
+.sn-scroll{overflow-x:auto}
+.sn-scroll .sn-table{min-width:560px;overflow-wrap:anywhere}
+.sn-seg--sub{background:var(--sub-1)}
+.sn-seg--work{background:var(--ink)}
+.sn-seg--wait{box-shadow:none;background:none;border-bottom:3px dotted var(--ink-soft);height:7px}
+.sn-key .sn-tick{background:var(--changed);width:3px}
+.sn-step>div{grid-column:2/-1;min-width:0}
+.sn-fold summary{cursor:pointer}
+.sn-step textarea,.sn-fold textarea{display:block;width:100%;box-sizing:border-box}
+/* "The agent got this wrong" on run steps shows on hover or keyboard focus, so a long list stays readable. */
+.sn-step [data-wrong]>button,.sn-fold [data-wrong]>button{opacity:0}
+.sn-step:hover [data-wrong]>button,.sn-step:focus-within [data-wrong]>button,.sn-fold[open]>[data-wrong]>button,.sn-fold:hover>[data-wrong]>button{opacity:1}
+@media (hover:none){.sn-step [data-wrong]>button,.sn-fold [data-wrong]>button{opacity:1}}
+.sn-step>div{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;justify-content:space-between}
+.sn-step [data-wrong]:has(form),.sn-step [data-wrong]:has(.sn-toast){flex-basis:100%}
+.sn-step__text{flex:1 1 320px;min-width:0}

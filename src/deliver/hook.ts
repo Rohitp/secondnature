@@ -1,4 +1,5 @@
 import type { Client } from "@libsql/client";
+import { hasPendingAnswers, takeAnswers } from "../store/board.js";
 import { FILE, lessonFileMode } from "./local-file.js";
 import { ignoredRepos } from "../store/ignore.js";
 import { randomUUID } from "node:crypto";
@@ -52,6 +53,17 @@ export function hasMcp(file = process.env.MUNINN_CLAUDE_JSON ?? join(homedir(), 
   try { return Object.entries(JSON.parse(readFileSync(settingsFile, "utf8")).enabledPlugins ?? {}).some(([k, on]) => on === true && k.startsWith("muninn-panel@")); } catch { return false; }
 }
 
+/** A hook and an explicit check can race. Only the update that took the answer returns it. */
+export async function hookAnswers(db: Client, input: HookInput, repo: string | null) {
+  try {
+    if (!input.session_id || !["SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "PreInvocation"].includes(input.hook_event_name ?? "")) return "";
+    if (!(await hasPendingAnswers(db))) return "";
+    const name = [input.agent_name, input.teammate_name, input.role, input.agent_type, input.name].find(v => typeof v === "string" && v);
+    const role = typeof name === "string" ? name : input.cwd ? (await import("../workflow/runs.js")).worktreeOf(input.cwd) ?? "main" : null;
+    return await takeAnswers(db, input.session_id, repo, repo && input.cwd ? currentBranch(input.cwd) : null, role, input.hook_event_name!);
+  } catch { return ""; }
+}
+
 /** Picks lessons for a hook event, applies the limits, logs every outcome, and returns the text to add, if any. */
 export async function deliver(db: Client, client: string, input: HookInput): Promise<string | null> {
   const event = input.hook_event_name ?? "";
@@ -87,7 +99,9 @@ export async function deliver(db: Client, client: string, input: HookInput): Pro
   // Lessons you asked the panel to tell this session now: sent on its next turn, whatever the dial says.
   const asked = midTask && session ? await takeAsked(db, session) : [];
   for (const a of asked) await log("sent", { id: a.id, pattern: ASKED }, tokens(a.text));
-  const askedText = asked.length ? ["The engineer asked muninn to tell you this now, from a lesson they kept:", ...asked.map((a) => `- ${a.text}`)].join("\n") : null;
+  // Antigravity can only display context on its next invocation.
+  const answers = client === "antigravity" && event === "PostToolUseFailure" ? "" : await hookAnswers(db, input, repo);
+  const askedText = [answers, asked.length ? ["The engineer asked muninn to tell you this now, from a lesson they kept:", ...asked.map((a) => `- ${a.text}`)].join("\n") : null].filter(Boolean).join("\n") || null;
   if (dial === "quiet" || (dial === "start" && midTask)) { if (askedText) return askedText; await log("paused"); return null; }
   const reminder = typed && session && await nudgeDueForPrompt(db, repo, session, typed)
     ? "If what the engineer just said should hold for later agents, record it with muninn: add_lesson for a lasting rule, record for a decision on this branch." : "";

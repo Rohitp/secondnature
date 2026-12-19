@@ -47,3 +47,27 @@ it("escapes the agent card and only shows it while lessons need checking", () =>
   expect(render('working([{ name: "builder", from: "log", doing: "Private chat" }])'))
     .toContain("builder: working, no note yet");
 });
+
+it("keeps the question above both views, escapes picks and shows the delivery receipt", () => {
+  const setup = `
+    const a = {state:"waiting", name:"<fixer>", tool:"codex", doing:"<question>", at:"2026-12-18", options:["<fake>"], repo:"shop", branch:"main"};
+    data.board = { agents:[a], waiting:[a], last:[], tasks:[], asks:[] };
+  `;
+  for (const view of ["homeNext()", "agents()", "byTask = true; agents()"]) {
+    const html = render(setup + view);
+    expect(html).toContain("Send to the &lt;fixer&gt;");
+    expect(html).toContain("&lt;fake&gt;");
+    expect(html).not.toMatch(/<fake>|<question>|<fixer>/);
+  }
+  expect(render(setup + 'a.options = []; agents()')).not.toContain('data-action="pick-answer"');
+  expect(render(setup + 'a.sent = a.at; agents()')).toContain("Not delivered yet");
+  expect(render(setup + 'a.sent = a.delivered = a.at; a.state = "working"; data.board.waiting = []; agents()')).toContain("Delivered when it next acted");
+});
+
+it("renders run steps with escaped session and step references for corrections", () => {
+  const html = render(`data.run = {start:"2026-12-18",end:"2026-12-19",agents:1,subs:0,problems:[],records:[],told:[],asks:[],
+    lanes:[{role:"<builder>",steps:[{session:'"<id>',at:"2026-12-18",text:"Ran <test>"}],segments:[]}]};run()`);
+  expect(html).toContain('data-wrong="&quot;&lt;id&gt;"');
+  expect(html).toContain('data-step="2026-12-18 · Ran &lt;test&gt;"');
+  expect(html).not.toMatch(/<test>|<builder>/);
+});

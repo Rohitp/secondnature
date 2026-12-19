@@ -29,7 +29,7 @@ afterEach(() => { db.close(); vi.unstubAllEnvs(); });
 it("projects only Home fields, summarises the last three sessions and counts distinct lessons sent", async () => {
   await db.execute({ sql: "INSERT INTO handoffs VALUES ('h',?,'refunds','s3','codex',?,'now')",
     args: [repo, "Goal: Fix refunds\nDone: Fixed the limit.\nNext: Ship."] });
-  await db.execute({ sql: "INSERT INTO plan_notes VALUES (?,'refunds','Reviewer','done','Checked the fix.','2026-12-15T10:01:00Z')", args: [repo] });
+  await db.execute({ sql: "INSERT INTO plan_notes(repo_id,branch,who,state,text,at) VALUES (?,'refunds','Reviewer','done','Checked the fix.','2026-12-15T10:01:00Z')", args: [repo] });
   for (const [i, id] of ["a", "a", "b", "c"].entries())
     await db.execute({ sql: "INSERT INTO deliveries(id,ts,tool,session,event,lesson_id,outcome) VALUES (?,'now','codex','s3','start',?,?)",
       args: [String(i), id, i === 3 ? "limit" : "sent"] });

@@ -357,11 +357,18 @@ async function runHook(client: string, agEvent?: string) {
       if (event === "Stop" && auto.longScanDue(statSync(t).size)) auto.startAutoScan({ force: true });
       return;
     }
-    // Claude Code, after a shell command: only the context watch. Lessons go out on failures, not on every command.
+    // Claude Code, after a shell command: the context watch and queued answers. Lessons go out on failures, not on every command.
     if (client === "claude-code" && event === "PostToolUse") {
       if (isPaused()) return;
-      const [{ openDb }, { watchSession }, { hookOutput }] = await Promise.all([import("./store/db.js"), import("./deliver/watch.js"), import("./deliver/hook.js")]);
-      const text = await watchSession(input, () => openDb({ lockWaitMs: 100 }));
+      const [{ openDb }, { watchSession }, { hookOutput, hookAnswers, fromCursor }] = await Promise.all([import("./store/db.js"), import("./deliver/watch.js"), import("./deliver/hook.js")]);
+      const db = await openDb({ lockWaitMs: 100 });
+      const watch = await watchSession(input, async () => db).catch(() => null);
+      // Most commands have no answer waiting: check that first, so they skip the git calls.
+      const pending = !fromCursor(input) && await (await import("./store/board.js")).hasPendingAnswers(db).catch(() => false);
+      const repo = pending && typeof input.cwd === "string" ? (await import("./repo/identity.js")).repoIdentity(input.cwd) : null;
+      const ignored = repo && (await (await import("./store/ignore.js")).ignoredRepos(db)).has(repo);
+      const answers = !pending || ignored ? "" : await hookAnswers(db, input, repo);
+      const text = [answers, watch].filter(Boolean).join("\n");
       if (text) process.stdout.write(hookOutput(event, text));
       return;
     }

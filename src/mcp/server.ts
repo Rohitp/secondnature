@@ -1,6 +1,8 @@
 import type { Client } from "@libsql/client";
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { takeAnswers, taskAction } from "../store/board.js";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { gatherSources, type Source } from "../commands/answer.js";
@@ -23,6 +25,7 @@ const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const repoArg = { type: "string", description: "A repo's name as muninn lists it (for example \"servanda\"). Leave out for the repo the chat is running in, if any, else all repos." };
 // Each description opens with when to call it, in the moments an agent is in, because that's what makes an agent reach
 // for a tool: "the engineer says 'last time'", not "searches the history". All are local and fast; writes are marked below.
+const serverSession = randomUUID();
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
 export const TOOLS = [
   {
@@ -118,6 +121,7 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: {
       who: { type: "string", description: "The agent: the name you gave the session or subagent when you started it (\"m12-ui-library\", \"reviewer\"), or your own role (\"coordinator\", or \"builder\" when you work alone)." },
       text: { type: "string", description: "One plain sentence, under 200 characters." },
+      options: { type: "array", items: { type: "string" }, description: "When waiting for the engineer, offer answers they can pick from. Leave out for an open question." },
       state: { type: "string", enum: ["working", "blocked", "waiting", "done"], description: "waiting: it needs the engineer. blocked: it's stuck on something else. Default working." },
       repo: repoArg, branch: { type: "string", description: "The plan to add it to. Leave out for the branch checked out here, which for a coordinator is the plan the engineer reads." },
     }, required: ["who", "text"] },
@@ -135,6 +139,18 @@ export const TOOLS = [
     }, required: ["id", "action", "engineer_said"] },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  ...([
+    ["check_answers", "Check for an answer", "Call this after asking the engineer a question with a waiting note. Give your role if the note had no session. Each answer comes back once.", ["who"], []],
+    ["claim_task", "Claim a task", "Use this before starting work so another agent won't start the same task. Give your role and a title. A claim runs out after 30 min without a note.", ["title", "who"], ["title", "who"]],
+    ["task_note", "Post progress on a task", "Use this as you make progress. Give the task id or title and a short note to keep your claim for another 30 min.", ["task", "text"], ["task", "text"]],
+    ["finish_task", "Finish a task", "Call this when your task is done. Give its id or title and optionally a note on what changed.", ["task", "note"], ["task"]],
+    ["release_task", "Release a task", "Call this when you stop before finishing so another agent can take over. Give the task id or title and optionally why you stopped.", ["task", "why"], ["task"]],
+  ] as const).map(([name, title, description, fields, required]) => ({
+    name, title, description,
+    inputSchema: { type: "object", properties: { repo: repoArg, branch: { type: "string" },
+      ...Object.fromEntries(fields.map(key => [key, { type: "string" }])) }, required },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  })),
 ] as const;
 
 /** Sent once when a chat connects; clients that show it put it in the agent's instructions. */
@@ -233,7 +249,16 @@ export async function callTool(db: Client, name: string, a: Args, embed: () => P
     return out.join("\n\n");
   }
   const session = process.env.CLAUDE_CODE_SESSION_ID ?? process.env.CODEX_THREAD_ID ?? null;
-  if (["record", "add_lesson", "suggest_lesson"].includes(name) && repo && !a.repo) await ensureRepo(db, repo, process.cwd());
+  if (["check_answers", "claim_task", "task_note", "finish_task", "release_task"].includes(name)) {
+    const here = repo && repoIdentity(process.cwd()) === repo;
+    const branch = typeof a.branch === "string" && a.branch.trim() || (here && currentBranch(process.cwd())) || "main";
+    if (name === "check_answers")
+      return await takeAnswers(db, session, repo, branch, typeof a.who === "string" ? a.who.trim() : null, name) || "No answer yet.";
+    if (!repo) throw Error("Say which repo: the chat isn't running inside one.");
+    if (here) await ensureRepo(db, repo, process.cwd());
+    return taskAction(db, name, repo, branch, session || serverSession, here ? basename(process.cwd()) : null, a);
+  }
+  if (["record", "add_lesson", "suggest_lesson", "plan_note"].includes(name) && repo && !a.repo) await ensureRepo(db, repo, process.cwd());
   if (name === "record" || name === "get_plan") {
     if (!repo) throw new Error("Say which repo: the chat isn't running inside one.");
     const branch = typeof a.branch === "string" && a.branch ? a.branch : (currentBranch(process.cwd()) && repoIdentity(process.cwd()) === repo ? currentBranch(process.cwd())! : "main");
@@ -258,7 +283,11 @@ export async function callTool(db: Client, name: string, a: Args, embed: () => P
     if (text.length < 8) throw new Error("Write one plain sentence on what it is doing.");
     const state = NOTE_STATES.includes(a.state as never) ? (a.state as (typeof NOTE_STATES)[number]) : "working";
     const branch = typeof a.branch === "string" && a.branch ? a.branch : (currentBranch(process.cwd()) && repoIdentity(process.cwd()) === repo ? currentBranch(process.cwd())! : "main");
-    await setNote(db, { repo_id: repo, branch, who, state, text });
+    if (a.options !== undefined && (!Array.isArray(a.options) || a.options.some(v => typeof v !== "string" || !v.trim())))
+      throw Error("Give a list of answers in words.");
+    await setNote(db, { repo_id: repo, branch, who, state, text, session, tool,
+      worktree: repoIdentity(process.cwd()) === repo ? basename(process.cwd()) : null,
+      options: state === "waiting" ? a.options as string[] | undefined : undefined });
     found.push({ kind: "plan", id: `${repo}#${branch}` });
     if (state === "done") { const { startNotesFold } = await import("../commands/auto.js"); startNotesFold(repo, branch); }
     return `Noted under Working now in the ${branch} plan: ${who}${state === "working" ? "" : ` (${state})`}: ${text.slice(0, 240)}${state === "done" ? "\nmuninn is folding it into the plan's next steps and where it stands now." : ""}`;
@@ -448,7 +477,7 @@ export async function serveMcp() {
         const repo = await resolveRepo(db, args).catch(() => null);
         const here = repoIdentity(process.cwd());
         const asked = askedWords(name, args);
-        await recordQuery(db, { repo, branch: repo && repo === here ? currentBranch(process.cwd()) : (typeof args.branch === "string" ? args.branch : null), session: process.env.CLAUDE_CODE_SESSION_ID ?? null, tool: client, surface: name, query: asked, results: found.length, result_ids: found, ms: Date.now() - t0, answer });
+        await recordQuery(db, { repo, branch: repo && repo === here ? currentBranch(process.cwd()) : (typeof args.branch === "string" ? args.branch : null), session: process.env.CLAUDE_CODE_SESSION_ID ?? process.env.CODEX_THREAD_ID ?? null, tool: client, surface: name, query: asked, results: found.length, result_ids: found, ms: Date.now() - t0, answer });
       } else send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: `Unknown method ${m.method}` } });
     } catch (e) { send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: e instanceof Error ? e.message : String(e) } }); }
   }

@@ -93,6 +93,9 @@ function aiState() {
 }
 export const routes: Record<string, Handler> = {
   ...recordRoutes,
+  "GET /api/board": async (db, q) => (await import("./board.js")).board(db, q.get("repo") || null),
+  "GET /api/run": async (db, q) => (await import("./run.js")).runPage(db, q.get("id") || "", q.get("repo") || null),
+  "POST /api/answers": async (db, _q, body) => (await import("../store/board.js")).answer(db, body),
   "GET /api/branches": async (db, q) => {
     const repo = q.get("repo");
     return (

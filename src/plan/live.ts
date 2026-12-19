@@ -17,7 +17,11 @@ import { linkLaunched, roleOf } from "../workflow/runs.js";
  */
 export type NoteState = "working" | "blocked" | "waiting" | "done";
 export const NOTE_STATES: NoteState[] = ["working", "blocked", "waiting", "done"];
-export type PlanNote = { repo_id: string; branch: string; who: string; state: NoteState; text: string; at: string };
+export type PlanNote = {
+  repo_id: string; branch: string; who: string; state: NoteState; text: string; at: string;
+  session?: string | null; options?: string[]; tool?: string; worktree?: string | null;
+  sent?: string; delivered?: string;
+};
 export type WorkingRow = {
   name: string; kind: "session" | "subagent" | "note"; branch: string | null; at: string; state: NoteState | "active";
   /** What it's doing: the agent's own note, else its subagent task or its latest message. */
@@ -36,6 +40,8 @@ export const ACTIVE_MS = 15 * 60_000;
 /** Notes stop showing after this long; "done" notes sooner. */
 export const NOTE_MS = 24 * 3_600_000;
 export const DONE_NOTE_MS = 2 * 3_600_000;
+/** A question for the engineer stays up longer than other notes, until answered, but not forever. */
+export const WAITING_MS = 7 * 24 * 3_600_000;
 /** Coordinator logs looked at for the names they gave the sessions they started. */
 const LOOKBACK_MS = 24 * 3_600_000;
 
@@ -45,13 +51,25 @@ export const oneLine = (t: string, max = 180) => { const s = t.replace(/\[([^\]]
 
 export async function setNote(db: Client, n: Omit<PlanNote, "at">): Promise<PlanNote> {
   const note = { ...n, who: n.who.trim().slice(0, 60), text: n.text.trim().slice(0, 240), at: now() };
-  await db.execute({ sql: "INSERT OR REPLACE INTO plan_notes (repo_id,branch,who,state,text,at) VALUES (?,?,?,?,?,?)", args: [note.repo_id, note.branch, note.who, note.state, note.text, note.at] });
+  await db.execute({ sql: "INSERT OR REPLACE INTO plan_notes (repo_id,branch,who,state,text,at,session,options,tool,worktree) VALUES (?,?,?,?,?,?,?,?,?,?)", args: [note.repo_id, note.branch, note.who, note.state, note.text, note.at, n.session ?? null, n.options?.length ? JSON.stringify(n.options) : null, n.tool ?? null, n.worktree ?? null] });
   return note;
 }
 /** A repo's notes that are still worth showing, newest first. */
 export async function recentNotes(db: Client, repo: string, at = Date.now()): Promise<PlanNote[]> {
-  const rows = (await db.execute({ sql: "SELECT * FROM plan_notes WHERE repo_id=? AND at>=? ORDER BY at DESC", args: [repo, new Date(at - NOTE_MS).toISOString()] }).catch(() => ({ rows: [] }))).rows as unknown as PlanNote[];
-  return rows.filter((r) => r.state !== "done" || at - Date.parse(r.at) < DONE_NOTE_MS);
+  const { rows } = await db.execute({
+    sql: `SELECT n.*,a.created_at sent,a.delivered_at delivered FROM plan_notes n
+          LEFT JOIN answers a ON a.repo_id=n.repo_id AND a.branch=n.branch AND a.who=n.who AND a.question_at=n.at
+          WHERE n.repo_id=? AND (n.at>=? OR n.state='waiting' AND a.delivered_at IS NULL AND n.at>=?)
+          ORDER BY n.at DESC`,
+    args: [repo, new Date(at - NOTE_MS).toISOString(), new Date(at - WAITING_MS).toISOString()],
+  }).catch(() => ({ rows: [] }));
+  const notes = rows.map(row => {
+    const note = row as unknown as PlanNote;
+    if (note.options) note.options = JSON.parse(String(note.options));
+    if (note.delivered && note.state === "waiting") note.state = "working";
+    return note;
+  });
+  return notes.filter((r) => r.state !== "done" || at - Date.parse(r.at) < DONE_NOTE_MS);
 }
 
 /** Claude Code's folder name for a working folder: every character that isn't a letter or digit becomes "-". */
@@ -106,7 +124,7 @@ export function liveAgents(repo: string, roots: string[], at = Date.now()): { li
   return { live: out, recent: new Map(recent.map((r) => [r.s.id, r.s])) };
 }
 
-async function rootsOf(db: Client, repo: string): Promise<string[]> {
+export async function rootsOf(db: Client, repo: string): Promise<string[]> {
   try { return (JSON.parse(String((await db.execute({ sql: "SELECT paths FROM repos WHERE id=?", args: [repo] })).rows[0]?.paths ?? "[]")) as string[]).filter(Boolean); } catch { return []; }
 }
 
