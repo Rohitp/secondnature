@@ -23,6 +23,7 @@ export function agentName(role?: string | null, tool?: string | null): string {
     case "tester": case "testing": return "the testing agent";
     case "reviewer": case "review": return "the review agent";
     case "coordinator": return "the coordinator agent";
-    default: return "the " + name + " agent";
+    // A role is one to three lower-case words; anything else is a session's title, so name the app and keep the title.
+    default: return !/[A-Z]/.test(name) && name.split(" ").length <= 3 ? "the " + name + " agent" : (app(tool || "") || "an agent") + " (" + name + ")";
   }
 }

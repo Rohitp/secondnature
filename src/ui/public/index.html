@@ -1286,7 +1286,8 @@ async function fetchPart(key, silent, read = requests[key]) {
   const blocks = first && !previous ? delay(150,"blocks") : undefined, slow = delay(1000,"slow");
   try {
     if (read !== requests[key]) render();
-    const value = await read();
+    // The server keeps working on a slow report after it says it took too long, so ask once more before giving up.
+    const value = await read().catch(e => /took too long/.test(e.message) && active() ? read() : Promise.reject(e));
     if (!active()) return;
     if (page === "review" && key === "review") {
       if (editing || choices.length) return;
